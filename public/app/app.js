@@ -334,22 +334,26 @@ function drawMail() {
   const c = S.mail, id = c.id, l = S.leads[id], s = S.scores[id], en = S.enrich[id] || null, m = S.meta[id] || {};
   const a = assess({ lead: l, enrich: en, email: c.to, profile: profile(), meta: m, suppression: suppressSet(), sentToday: sentToday() });
   const r = buildEmail({ lead: l, enrich: en, scored: s, profile: profile(), reportUrl: m.reportUrl || "", personalLine: c.personal, basis: a.basis, to: [c.to], now: new Date() });
+  const autoSubject = r.subject, cleanSubj = (v) => String(v || "").replace(/[\r\n]+/g, " ").trim();
+  if (cleanSubj(c.subject)) r.subject = cleanSubj(c.subject);
   c.r = r; c.a = a;
   const ems = emailsOf(id);
+  const subj = h("input", { type: "text", maxlength: "200", placeholder: autoSubject }); subj.value = r.subject;
+  subj.addEventListener("input", () => { c.subject = subj.value; c.r.subject = cleanSubj(subj.value) || autoSubject; });
   const to = ems.length > 1 ? h("select", {}, ems.map((e) => h("option", { value: e }, e))) : h("input", { readonly: true, value: c.to });
   to.value = c.to; to.addEventListener("change", () => { c.to = to.value; drawMail(); });
   const per = h("textarea", { rows: 2, placeholder: "Optional: one personal line, e.g. “Loved the new patio photos.”" }); per.value = c.personal;
-  per.addEventListener("input", () => { c.personal = per.value; clearTimeout(drawMail.t); drawMail.t = setTimeout(() => { const f = $("sheetBody").querySelector("iframe"); if (f) { const b = buildEmail({ lead: l, enrich: en, scored: s, profile: profile(), reportUrl: m.reportUrl || "", personalLine: c.personal, basis: a.basis, to: [c.to], now: new Date() }); c.r = b; f.srcdoc = frame(b.html); } }, 250); });
+  per.addEventListener("input", () => { c.personal = per.value; clearTimeout(drawMail.t); drawMail.t = setTimeout(() => { const f = $("sheetBody").querySelector("iframe"); if (f) { const b = buildEmail({ lead: l, enrich: en, scored: s, profile: profile(), reportUrl: m.reportUrl || "", personalLine: c.personal, basis: a.basis, to: [c.to], now: new Date() }); if (cleanSubj(c.subject)) b.subject = cleanSubj(c.subject); c.r = b; f.srcdoc = frame(b.html); } }, 250); });
   $("sheetBody").replaceChildren(
     h("div", { class: "sh-head" }, h("div", {}), h("div", {}, h("h2", { id: "sheetTitle" }, "Email " + l.name), h("div", { class: "fine" }, "Review, then copy into Gmail")), h("button", { class: "x", type: "button", "aria-label": "Close", onclick: closeSheet }, "✕")),
     h("div", { class: "tp" },
       a.checks.filter((x) => x.level !== "info").map((x) => h("div", { class: "warn " + (x.level === "block" ? "block" : x.level === "ok" ? "ok" : "") }, x.text)),
-      h("label", {}, "To", to), h("label", {}, "Subject", h("input", { readonly: true, value: r.subject })), h("label", {}, "Your personal line", per),
+      h("label", {}, "To", to), h("label", {}, "Subject", subj), h("label", {}, "Your personal line", per),
       h("iframe", { class: "prev", sandbox: "", title: "Email preview", srcdoc: frame(r.html) }),
       h("p", { class: "fine" }, "Why they're getting it: " + r.reason),
       h("div", { class: "actions" },
         h("button", { type: "button", class: "primary", disabled: !a.allowed, onclick: copyMail }, "Copy email"),
-        h("button", { type: "button", disabled: !a.allowed, onclick: () => window.open(gmailComposeUrl(c.to, r.subject, c.r.text), "_blank", "noopener") }, "Open in Gmail"),
+        h("button", { type: "button", disabled: !a.allowed, onclick: () => window.open(gmailComposeUrl(c.to, c.r.subject, c.r.text), "_blank", "noopener") }, "Open in Gmail"),
         h("button", { type: "button", class: "lime", disabled: !a.allowed, onclick: markSent }, "I sent it"),
         h("button", { type: "button", class: "ghost", onclick: () => { S.mail = null; drawSheet(); } }, "Back"))));
   $("sheetBody").querySelector(".x").focus({ preventScroll: true });
