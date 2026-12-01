@@ -1,0 +1,475 @@
+import { CATEGORIES, CATEGORY_GROUPS, PROVINCES, categoryById, provinceName } from "../js/categories.js";
+import { resolve, related } from "../js/intent.js";
+import { geocode, overpass, buildQuery, parseElements, normName } from "../js/osm.js";
+import { scoreLead, markMultiLocation, hostOf, TIER_ORDER, siteFindings } from "../js/score.js";
+import { buildEmail, gmailComposeUrl, callScript, hindsitedLink } from "../js/email.js";
+import { OFFERS, SWATCHES, emptyProfile, ownerProfile, profileProblems, effective, offerById } from "../js/profile.js";
+import { assess, consentRecord, unsubscribeRecord, CONSENT_HEAD, consentRow, MAX_TOUCHES } from "../js/casl.js";
+import { csv } from "../js/util.js";
+
+const $ = (id) => document.getElementById(id);
+const STATUSES = ["New", "Emailed", "Called", "Replied", "Meeting", "Won", "Not interested", "Unsubscribed"];
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("ll2_" + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem("ll2_" + k, JSON.stringify(v)); } catch { /* storage blocked or full */ } },
+  del(k) { try { localStorage.removeItem("ll2_" + k); } catch { /* ignore */ } },
+};
+const S = {
+  cred: store.get("cred", null), session: null,
+  leads: store.get("leads", {}), enrich: store.get("enrich", {}), meta: store.get("meta", {}), ids: store.get("ids", []),
+  suppress: store.get("suppress", []), log: store.get("log", []), profile: store.get("profile", null),
+  scores: {}, scan: {}, open: null, tab: "overview", busy: false, stop: false, places: [], mail: null,
+};
+
+// ---------- safe DOM: scraped data only ever reaches the page through textContent
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "href") { if (/^(https?:|mailto:|tel:)/i.test(v)) e.setAttribute("href", v); }
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
+  return e;
+}
+const link = (href, text, extra = {}) => h("a", { href, target: "_blank", rel: "noopener noreferrer", ...extra }, text);
+function toast(t) { const el = $("toast"); el.textContent = t; el.classList.remove("hidden"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.add("hidden"), 2800); }
+function say(t, err) { const m = $("msg"); m.textContent = t || ""; m.className = "msg" + (err ? " err" : ""); }
+function download(name, text, type = "text/csv") {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name;
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+// ---------- persistence
+const save = () => { store.set("leads", S.leads); store.set("enrich", S.enrich); store.set("meta", S.meta); store.set("ids", S.ids); store.set("suppress", S.suppress); store.set("log", S.log); };
+const isOwnerRole = () => S.session && S.session.role === "owner";
+const profile = () => S.profile || emptyProfile();
+const general = () => !offerById(profile().offerId).scan;
+const suppressSet = () => new Set(S.suppress.map((x) => String(x).trim().toLowerCase()).filter(Boolean));
+function rescore(id) {
+  const l = S.leads[id]; if (!l) return null;
+  const d = suppressSet(), en = S.enrich[id] || null;
+  const host = hostOf((en && (en.finalUrl || en.site)) || l.website || "");
+  const emails = [l.email, ...(((en && en.emails) || []).map((e) => e.email))].filter(Boolean).map((x) => x.toLowerCase());
+  const set = new Set(d); if (emails.some((e) => d.has(e) || d.has(e.split("@")[1]))) { if (host) set.add(host); set.add(normName(l.name)); }
+  S.scores[id] = scoreLead(l, en, { now: new Date(), meta: S.meta[id] || {}, dnc: set, general: general() });
+  return S.scores[id];
+}
+const rescoreAll = () => { for (const id of Object.keys(S.leads)) rescore(id); };
+
+// ---------- access
+const headers = () => ({ "content-type": "application/json", ...(S.cred ? (S.cred.kind === "key" ? { "x-ll-key": S.cred.value } : { "x-ll-code": S.cred.value }) : {}) });
+const quotaLeft = () => (isOwnerRole() ? Infinity : S.session && S.session.quota ? Math.max(0, S.session.quota.limit - S.session.quota.used) : 0);
+function drawScansLeft() {
+  const p = $("scansLeft"); if (!S.session) { p.classList.add("hidden"); return; }
+  p.classList.remove("hidden"); p.textContent = isOwnerRole() ? "Owner" : `${quotaLeft()} scans left`;
+}
+async function checkSession(cred) {
+  const r = await fetch("/api/ll-session", { method: "POST", headers: { "content-type": "application/json", ...(cred.kind === "key" ? { "x-ll-key": cred.value } : { "x-ll-code": cred.value }) }, body: "{}" });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `Couldn't check that (${r.status}).`);
+  return j;
+}
+function showGate(msg) { $("main").classList.add("hidden"); $("gate").classList.remove("hidden"); S.session = null; drawScansLeft(); $("gateMsg").textContent = msg || ""; $("gateMsg").className = "msg" + (msg ? " err" : ""); }
+async function enter(cred) {
+  S.session = await checkSession(cred); S.cred = cred; store.set("cred", cred);
+  $("gate").classList.add("hidden"); $("main").classList.remove("hidden"); drawScansLeft();
+  if (!S.profile) { S.profile = isOwnerRole() ? ownerProfile() : emptyProfile(); store.set("profile", S.profile); if (!isOwnerRole()) openSettings(true); }
+  rescoreAll(); if (S.ids.length) { $("results").classList.remove("hidden"); renderList(); }
+}
+
+// ---------- search form
+function initForm() {
+  const prov = $("province"); prov.append(h("option", { value: "" }, "Anywhere in Canada")); PROVINCES.forEach(([c, n]) => prov.append(h("option", { value: c }, n)));
+  const cat = $("category"); cat.append(h("option", { value: "" }, "Anything (use the box)"));
+  for (const g of CATEGORY_GROUPS) { const og = h("optgroup", { label: g }); CATEGORIES.filter((c) => c.group === g).forEach((c) => og.append(h("option", { value: c.id }, c.label))); cat.append(og); }
+  const fs = $("fStatus"); STATUSES.forEach((s) => fs.append(h("option", { value: s }, s)));
+  const ex = () => { const p = resolve({ text: $("keyword").value, catId: $("category").value }); $("explain").textContent = "Searching: " + p.label; };
+  $("keyword").addEventListener("input", ex); $("category").addEventListener("change", ex); ex();
+  $("searchForm").addEventListener("submit", (e) => { e.preventDefault(); runSearch(0); });
+  for (const id of ["fTier", "fStatus", "fEmail", "fHide"]) $(id).addEventListener("change", renderList);
+}
+async function runSearch(placeIdx = 0) {
+  if (S.busy) return;
+  const where = $("where").value.trim(), province = $("province").value;
+  if (!where) { say("Type a city or town first.", true); return; }
+  const plan = resolve({ text: $("keyword").value, catId: $("category").value });
+  const sc = $("scope").value, scope = sc === "city" ? { mode: "area" } : { mode: "around", radiusKm: +sc };
+  S.busy = true; $("btnSearch").disabled = true; $("placePick").classList.add("hidden"); $("nudge").classList.add("hidden");
+  try {
+    say("Finding the place…");
+    if (placeIdx === 0 || !S.places.length) S.places = await geocode(where, province);
+    const place = S.places[placeIdx];
+    say(`Searching ${place.label} for ${plan.label.toLowerCase()}…`);
+    const els = await overpass(buildQuery({ place, plan, scope }));
+    const leads = markMultiLocation(parseElements(els, { cats: plan.cats, place }));
+    const fresh = [];
+    for (const l of leads) { const old = S.leads[l.id]; S.leads[l.id] = old ? { ...l, ...Object.fromEntries(Object.entries(old).filter(([, v]) => v)), multi: l.multi } : l; fresh.push(l.id); }
+    S.ids = fresh; save(); rescoreAll(); $("results").classList.remove("hidden"); renderList();
+    say(leads.length ? `${leads.length} businesses found${sc === "city" ? " in" : " around"} ${place.label}.` : "Nothing is mapped there for that search.");
+    drawNudge(leads.length, plan, sc);
+    if (S.places.length > 1) {
+      const box = $("placePick");
+      box.replaceChildren(h("div", { class: "fine" }, "Not the right place? Try:"), h("div", { class: "place" }, S.places.slice(0, 6).map((p, i) => h("button", { type: "button", class: "chip" + (i === placeIdx ? " primary" : ""), onclick: () => { S.busy = false; runSearch(i); } }, p.label))));
+      box.classList.remove("hidden");
+    }
+  } catch (e) { say(String((e && e.message) || e), true); }
+  finally { S.busy = false; $("btnSearch").disabled = false; }
+}
+function drawNudge(n, plan, sc) {
+  const box = $("nudge"); if (n >= 25) { box.classList.add("hidden"); return; }
+  const chips = [];
+  if (sc === "city") chips.push(h("button", { type: "button", class: "chip", onclick: () => { $("scope").value = "25"; runSearch(0); } }, "Widen to 25 km around"));
+  else if (sc !== "50") chips.push(h("button", { type: "button", class: "chip", onclick: () => { $("scope").value = "50"; runSearch(0); } }, "Widen to 50 km around"));
+  if (!plan.broad) chips.push(h("button", { type: "button", class: "chip", onclick: () => { $("category").value = ""; $("keyword").value = "small business"; $("keyword").dispatchEvent(new Event("input")); runSearch(0); } }, "Show all kinds of businesses"));
+  for (const id of related(plan.cats).slice(0, 3)) chips.push(h("button", { type: "button", class: "chip", onclick: () => { $("category").value = id; $("keyword").value = ""; $("keyword").dispatchEvent(new Event("input")); runSearch(0); } }, categoryById(id).label));
+  box.className = "nudge"; box.replaceChildren(h("div", {}, n ? `Only ${n} found. Try:` : "Nothing found. Try:"), h("div", { class: "chips" }, chips));
+}
+
+// ---------- list
+const emailsOf = (id) => { const l = S.leads[id], en = S.enrich[id]; return [...new Set([...(((en && en.emails) || []).map((e) => e.email)), l.email].filter(Boolean))]; };
+const phoneOf = (id) => { const l = S.leads[id], en = S.enrich[id]; return l.phone || (en && en.phones && en.phones[0] && en.phones[0].phone) || ""; };
+function visibleIds() {
+  const ti = $("fTier").value, st = $("fStatus").value, em = $("fEmail").checked, hide = $("fHide").checked;
+  const rank = { hot: ["hot"], warm: ["hot", "warm"], cool: ["hot", "warm", "cool"] };
+  return S.ids.filter((id) => S.leads[id] && S.scores[id]).filter((id) => {
+    const s = S.scores[id], m = S.meta[id] || {};
+    if (ti && !rank[ti].includes(s.tier)) return false;
+    if (st && (m.status || "New") !== st) return false;
+    if (em && !emailsOf(id).length) return false;
+    if (hide && s.tier === "skip") return false;
+    return true;
+  }).sort((a, b) => TIER_ORDER[S.scores[a].tier] - TIER_ORDER[S.scores[b].tier] || S.scores[b].total - S.scores[a].total);
+}
+function renderList() {
+  const ids = visibleIds(), box = $("list"); box.replaceChildren();
+  $("count").textContent = `${ids.length} shown of ${S.ids.length}`;
+  for (const id of ids) {
+    const l = S.leads[id], s = S.scores[id], m = S.meta[id] || {}, en = S.enrich[id], ems = emailsOf(id), ph = phoneOf(id);
+    const soc = l.facebook || l.instagram || (en && en.socials && Object.keys(en.socials).length);
+    box.append(h("button", { type: "button", class: "lead", onclick: () => openCard(id), "aria-label": `${l.name}, score ${s.total}, ${s.tier}` },
+      h("span", { class: "badge " + s.tier }, s.total),
+      h("span", {}, h("span", { class: "nm" }, l.name), h("span", { class: "sb" }, [l.catLabel, l.city].filter(Boolean).join(" · ")),
+        h("span", { class: "why" }, s.flags[0] || s.trackLabel),
+        h("span", { class: "icons" }, h("span", { class: "ic" + (ems.length ? "" : " off") }, "email"), h("span", { class: "ic" + (ph ? "" : " off") }, "phone"), h("span", { class: "ic" + (l.website || soc ? "" : " off") }, "web"),
+          S.scan[id] === "loading" ? h("span", { class: "ic st" }, "scanning…") : S.scan[id] && S.scan[id].error ? h("span", { class: "ic st" }, "scan failed") : l.website && !en ? h("span", { class: "ic st" }, "not scanned") : null,
+          m.status && m.status !== "New" ? h("span", { class: "ic st" }, m.status) : null))));
+  }
+  if (!ids.length) box.append(h("p", { class: "fine" }, "Nothing matches these filters."));
+}
+
+// ---------- scanning
+async function enrichLead(id, force) {
+  const l = S.leads[id]; if (!l || !l.website) return null;
+  if (S.enrich[id] && !force) return S.enrich[id];
+  if (quotaLeft() <= 0) { S.scan[id] = { error: "No scans left this month." }; throw new Error("quota"); }
+  S.scan[id] = "loading"; if (S.open === id) drawSheet();
+  let r, j;
+  try { r = await fetch("/api/ll-enrich", { method: "POST", headers: headers(), body: JSON.stringify({ url: l.website }) }); j = await r.json().catch(() => ({})); }
+  catch { S.scan[id] = { error: "Couldn't reach the server. Check your connection." }; throw new Error("net"); }
+  if (!r.ok) {
+    const msg = r.status === 401 || r.status === 403 ? "Your code isn't valid any more. Open Settings to re-enter it." : r.status === 429 ? (j.error || "No scans left this month.") : r.status === 503 ? "The server isn't set up yet (missing key)." : (j.error || `Scan failed (${r.status}).`);
+    S.scan[id] = { error: msg }; if (r.status === 401 || r.status === 403) throw new Error("auth"); throw new Error(r.status === 429 ? "quota" : "fail");
+  }
+  if (j.quota && S.session) { S.session.quota = j.quota; drawScansLeft(); }
+  delete S.scan[id]; S.enrich[id] = j; save(); rescore(id); return j;
+}
+async function enrichVisible() {
+  if (S.busy) return;
+  let ids = visibleIds().filter((id) => S.leads[id].website && !S.enrich[id]);
+  if (!ids.length) { toast("Nothing left to scan in this view."); return; }
+  const left = quotaLeft(); if (ids.length > left) { ids = ids.slice(0, left); if (!ids.length) { toast("No scans left this month."); return; } toast(`Scanning the top ${ids.length} (that's all your scans this month).`); }
+  S.busy = true; S.stop = false; $("btnStop").classList.remove("hidden"); $("btnEnrichAll").disabled = true;
+  const bar = $("progress"); bar.classList.remove("hidden"); let done = 0, i = 0, fatal = false;
+  const worker = async () => {
+    while (!S.stop && !fatal) {
+      const id = ids[i++]; if (id == null) return;
+      try { await enrichLead(id); } catch (e) { if (/^(auth|quota)$/.test(e.message)) fatal = true; }
+      done++; bar.firstElementChild.style.width = Math.round((done / ids.length) * 100) + "%"; say(`Scanned ${done} of ${ids.length}…`); renderList();
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  S.busy = false; $("btnStop").classList.add("hidden"); $("btnEnrichAll").disabled = false; bar.classList.add("hidden");
+  say(S.stop ? `Stopped after ${done}.` : fatal ? "Stopped. See the message on the business card." : `Done. Scanned ${done}.`); renderList();
+}
+
+// ---------- sheets
+let lastFocus = null;
+function openSheet() { $("sheet").querySelector(".panel").scrollTop = 0; lastFocus = document.activeElement; $("sheet").classList.remove("hidden"); document.body.style.overflow = "hidden"; }
+function closeSheet() { $("sheet").querySelector(".panel").classList.remove("wide"); S.open = null; S.mail = null; $("sheet").classList.add("hidden"); document.body.style.overflow = ""; $("sheetBody").replaceChildren(); if (lastFocus && lastFocus.focus) lastFocus.focus(); }
+function setMeta(id, patch) { S.meta[id] = { ...(S.meta[id] || {}), ...patch }; save(); rescore(id); renderList(); }
+const sentToday = () => { const d = new Date().toDateString(); return S.log.filter((r) => r.type === "email" && new Date(r.sentAt).toDateString() === d).length; };
+
+async function openCard(id) {
+  S.open = id; S.tab = "overview"; openSheet(); drawSheet();
+  const l = S.leads[id];
+  if (l.website && !S.enrich[id] && quotaLeft() > 0) { try { await enrichLead(id); } catch { /* shown in the Site check tab */ } if (S.open === id) drawSheet(); renderList(); }
+}
+function kv(rows) { const dl = h("dl", { class: "kv" }); rows.filter(Boolean).forEach(([k, v]) => dl.append(h("dt", {}, k), h("dd", {}, v))); return dl; }
+const tag = (t, cls) => h("span", { class: "tag" + (cls ? " " + cls : "") }, t);
+
+function drawSheet() {
+  const id = S.open; if (!id || !S.leads[id] || S.mail) return;
+  const l = S.leads[id], s = S.scores[id] || rescore(id), en = S.enrich[id], m = S.meta[id] || {}, ph = phoneOf(id), site = (en && (en.finalUrl || en.site)) || l.website || "";
+  const addr = [l.street, l.city, l.province, l.postcode].filter(Boolean).join(", ");
+  const tabs = [["overview", "Overview"], ["contact", "Contact"], ["site", "Site check"], ["outreach", "Outreach"]];
+  const body = { overview: tabOverview, contact: tabContact, site: tabSite, outreach: tabOutreach }[S.tab](id, l, s, en, m, site);
+  const em = emailsOf(id), pan = $("sheet").querySelector(".panel"), keep = pan.scrollTop;
+  $("sheetBody").replaceChildren(
+    h("div", { class: "sh-head" }, h("div", { class: "ring " + s.tier, "aria-label": `Score ${s.total}` }, s.total),
+      h("div", {}, h("h2", { id: "sheetTitle" }, l.name), h("div", { class: "fine" }, [l.catLabel, addr || "address not listed"].filter(Boolean).join(" · "))),
+      h("button", { class: "x", type: "button", "aria-label": "Close", onclick: closeSheet }, "✕")),
+    h("div", { class: "tabs", role: "tablist" }, tabs.map(([k, t]) => h("button", { type: "button", role: "tab", "aria-selected": String(S.tab === k), onclick: () => { S.tab = k; drawSheet(); } }, t))),
+    h("div", { class: "tp", role: "tabpanel" }, body),
+    h("div", { class: "quick" },
+      ph ? h("a", { class: "btn" + (s.bestMove.kind === "call" ? " lime" : ""), href: "tel:" + ph.replace(/[^\d+]/g, ""), onclick: () => { if ((S.meta[id] || {}).status !== "Called") setMeta(id, { status: "Called" }); } }, "Call") : h("button", { type: "button", disabled: true }, "Call"),
+      h("button", { type: "button", class: s.bestMove.kind === "email" ? "lime" : "", disabled: !em.length, onclick: () => openMail(id) }, "Email"),
+      h("button", { type: "button", onclick: () => { S.tab = "site"; drawSheet(); } }, "Site check")));
+  pan.scrollTop = keep; $("sheetBody").querySelector(".x").focus({ preventScroll: true });
+}
+
+function tabOverview(id, l, s, en, m) {
+  const sel = h("select", {}, STATUSES.map((x) => h("option", { value: x }, x))); sel.value = m.status || "New"; sel.addEventListener("change", () => setMeta(id, { status: sel.value }));
+  const notes = h("textarea", { rows: 3, placeholder: "Notes only you can see" }); notes.value = m.notes || ""; notes.addEventListener("change", () => setMeta(id, { notes: notes.value }));
+  const part = (label, v, max) => h("div", { class: "part" }, h("span", {}, label), h("span", { class: "b" }, h("i", { style: `width:${Math.round((v / max) * 100)}%` })), h("b", {}, `${v}/${max}`));
+  return [
+    h("p", {}, h("span", { class: "tierword" }, s.tier === "skip" ? "Skip" : s.tier + " lead"), " · ", h("b", {}, s.trackLabel), " · ", s.angle),
+    h("p", {}, h("b", {}, "Best move: "), s.bestMove.label),
+    s.flags.map((f) => h("span", { class: "flag" }, f)),
+    h("div", { class: "sec" }, h("h3", {}, "How the score adds up"), part("Need", s.parts.need, 45), part("Value", s.parts.value, 20), part("Timing", s.parts.timing, 10), part("Reach", s.parts.reach, 25)),
+    h("div", { class: "sec" }, h("h3", {}, "Why"), s.reasons.map((r) => h("div", { class: "reason" }, h("span", {}, r.text), h("b", {}, (r.pts > 0 ? "+" : "") + r.pts)))),
+    s.season.label ? h("p", { class: "fine" }, s.season.label) : null,
+    h("div", { class: "sec" }, h("label", {}, "Status", sel), h("label", {}, "Notes", notes)),
+  ];
+}
+
+function tabContact(id, l, s, en, m, site) {
+  const ems = [];
+  ((en && en.emails) || []).forEach((e) => ems.push(h("div", {}, link("mailto:" + e.email, e.email), tag(e.ownDomain ? "published on their site" : "on their site (other domain)"))));
+  if (l.email && !ems.some((n) => n.textContent.includes(l.email))) {
+    const ck = h("input", { type: "checkbox" }); ck.checked = !!(m.confirmedPublic && m.confirmedPublic[l.email.toLowerCase()]);
+    ck.addEventListener("change", () => { setMeta(id, { confirmedPublic: { ...(m.confirmedPublic || {}), [l.email.toLowerCase()]: ck.checked } }); drawSheet(); });
+    ems.push(h("div", {}, link("mailto:" + l.email, l.email), tag("map listing only", "map"), h("label", { class: "chk", style: "margin:.4em 0 0;font-weight:600" }, ck, "I checked: it's their published business email")));
+  }
+  const phones = []; if (l.phone) phones.push(h("div", {}, link("tel:" + l.phone.replace(/[^\d+]/g, ""), l.phone), tag("map listing", "map")));
+  ((en && en.phones) || []).filter((p) => p.phone !== l.phone).forEach((p) => phones.push(h("div", {}, link("tel:" + p.phone.replace(/[^\d+]/g, ""), p.phone), tag("from their site"))));
+  const soc = Object.assign({}, en && en.socials); if (l.facebook && !soc.facebook) soc.facebook = l.facebook; if (l.instagram && !soc.instagram) soc.instagram = l.instagram;
+  const socials = Object.entries(soc).map(([k, v]) => h("span", {}, link(v, k), " "));
+  const people = ((en && en.people) || []).map((p) => h("div", {}, p.name, p.role ? ` (${p.role})` : "", tag(p.confidence || "found")));
+  const out = [kv([
+    ["Email", ems.length ? ems : (S.scan[l.id] === "loading" ? "Looking…" : "None found yet")],
+    ["Phone", phones.length ? phones : "None found yet"],
+    ["Website", site ? link(site, hostOf(site) || site) : "None listed on the map (unconfirmed)"],
+    ["Social", socials.length ? socials : "None found"],
+    ["People", people.length ? people : "No names published"],
+    ["City", [l.city, provinceName(l.province) || l.province].filter(Boolean).join(", ") || "-"],
+    l.hours ? ["Hours", l.hours] : null,
+  ])];
+  if (!l.website) {
+    const cb = h("input", { type: "checkbox" }); cb.checked = !!m.noSiteConfirmed; cb.addEventListener("change", () => { setMeta(id, { noSiteConfirmed: cb.checked }); drawSheet(); });
+    const q = encodeURIComponent(`${l.name} ${l.city} ${l.province}`);
+    out.push(h("div", { class: "sh-sec" }, h("h3", {}, "Do they really have no website?"), h("label", { class: "chk" }, cb, "I checked: no website of their own"),
+      h("div", { class: "actions" }, link("https://www.google.com/search?q=" + q, "Google them", { class: "btn sm" }), link("https://www.facebook.com/search/top?q=" + q, "Search Facebook", { class: "btn sm" }))));
+  }
+  out.push(h("div", { class: "actions" }, l.lat != null ? link(`https://www.openstreetmap.org/?mlat=${l.lat}&mlon=${l.lon}#map=17/${l.lat}/${l.lon}`, "Open map", { class: "btn sm" }) : null,
+    h("button", { type: "button", class: "sm danger", onclick: () => neverContact(id) }, "Never contact"),
+    h("button", { type: "button", class: "sm danger", onclick: () => unsubscribed(id) }, "They asked to unsubscribe")));
+  return out;
+}
+function targetOf(id) { const l = S.leads[id], en = S.enrich[id]; return hostOf((en && (en.finalUrl || en.site)) || l.website || "") || (emailsOf(id)[0] || "").toLowerCase(); }
+function neverContact(id) { const t = targetOf(id); if (!t) { toast("Nothing to add."); return; } if (!S.suppress.includes(t)) S.suppress.push(t); save(); rescoreAll(); renderList(); drawSheet(); toast("Added to do-not-contact: " + t); }
+function unsubscribed(id) {
+  const l = S.leads[id], em = emailsOf(id)[0] || ""; const t = targetOf(id);
+  if (t && !S.suppress.includes(t)) S.suppress.push(t); if (em && !S.suppress.includes(em.toLowerCase())) S.suppress.push(em.toLowerCase());
+  S.log.push(unsubscribeRecord({ lead: l, email: em })); S.meta[id] = { ...(S.meta[id] || {}), status: "Unsubscribed" };
+  save(); rescoreAll(); renderList(); drawSheet(); toast("Done. They'll never be emailed again.");
+}
+
+function tabSite(id, l, s, en, m, site) {
+  const out = []; const st = S.scan[id];
+  if (!l.website) return [h("p", {}, "No website to check."), h("p", { class: "fine" }, "Use the no-website pitch: they have nothing online of their own.")];
+  if (st === "loading") out.push(h("div", { class: "stat-line" }, "Scanning their site…"));
+  else if (st && st.error) out.push(h("div", { class: "stat-line err" }, h("span", {}, "Scan failed: " + st.error), h("button", { type: "button", class: "sm", onclick: () => enrichLead(id, true).then(() => { drawSheet(); renderList(); }).catch(() => { drawSheet(); renderList(); }) }, "Retry")));
+  else if (!en) out.push(h("div", { class: "stat-line" }, h("span", {}, quotaLeft() <= 0 ? "No scans left this month." : "Not scanned yet."), quotaLeft() > 0 ? h("button", { type: "button", class: "sm primary", onclick: () => enrichLead(id).then(() => { drawSheet(); renderList(); }).catch(() => { drawSheet(); renderList(); }) }, "Scan now") : null));
+  else if (en.status && en.status !== "ok") out.push(h("div", { class: "stat-line err" }, en.note || ("Couldn't read their site: " + en.status.replace(/_/g, " "))));
+  if (en && en.signals) {
+    const f = siteFindings(en.signals, { host: hostOf(site), now: new Date() });
+    out.push(h("h3", {}, "Holding it back"), ...(f.issues.length ? f.issues.map((i) => h("div", { class: "find bad" }, i.short)) : [h("p", { class: "fine" }, "Nothing major found.")]));
+    out.push(h("h3", {}, "Working well"), ...(f.good.length ? f.good.map((g) => h("div", { class: "find good" }, g.customer)) : [h("p", { class: "fine" }, "Nothing notable.")]));
+  }
+  if (offerById(profile().offerId).scan && site) {
+    const inp = h("input", { placeholder: "https://hindsited.com/r/…" }); inp.value = m.reportUrl || "";
+    inp.addEventListener("change", () => { const v = inp.value.trim(); if (v && !/^https:\/\/(www\.)?hindsited\.com\//i.test(v)) { toast("That doesn't look like a HindSited link."); inp.value = m.reportUrl || ""; return; } setMeta(id, { reportUrl: v }); toast("Report link saved."); });
+    out.push(h("div", { class: "sh-sec" }, h("h3", {}, "Full report"), h("div", { class: "actions" }, h("button", { type: "button", class: "primary", onclick: () => { window.open(hindsitedLink(site), "_blank", "noopener"); setMeta(id, { hsRun: true }); } }, m.hsRun ? "Run it again in HindSited" : "Run this site through HindSited")),
+      h("p", { class: "fine" }, "When the report is ready, paste its link here and your email will include it."), h("label", {}, "Report link", inp)));
+  }
+  return out;
+}
+
+function tabOutreach(id, l, s, en, m) {
+  const em = emailsOf(id), out = [];
+  const pr = profileProblems(profile());
+  if (pr.length) out.push(h("div", { class: "warn block" }, "Finish your sender profile before emailing. ", h("button", { type: "button", class: "sm", onclick: () => openSettings(false) }, "Open profile")));
+  if (!em.length) out.push(h("p", {}, "No published email yet. Scan their site, or call instead."));
+  for (const e of em) {
+    const a = assess({ lead: l, enrich: en, email: e, profile: profile(), meta: m, suppression: suppressSet(), sentToday: sentToday() });
+    out.push(h("div", { class: "sh-sec" }, h("b", {}, e), " ", tag(a.allowed ? (a.level === "ok" ? "OK to email" : "OK, with care") : "Blocked", a.allowed ? "" : "map"),
+      a.checks.filter((c) => c.level !== "info").map((c) => h("div", { class: "warn " + (c.level === "block" ? "block" : c.level === "ok" ? "ok" : "") }, c.text)),
+      h("div", { class: "actions" }, h("button", { type: "button", class: "primary", disabled: !a.allowed, onclick: () => openMail(id, e) }, "Write email"))));
+  }
+  out.push(h("p", { class: "fine" }, `CASL rules built in: only published addresses, at most ${MAX_TOUCHES} emails each, opt-out line in every email. You're responsible for what you send.`));
+  const ph = phoneOf(id);
+  if (ph) out.push(h("div", { class: "sec" }, h("h3", {}, "Call script"), h("div", { class: "script" }, callScript({ lead: l, scored: s, enrich: en, profile: profile() }).map((t) => h("p", {}, t)))));
+  return out;
+}
+
+// ---------- email composer
+function openMail(id, preferred) {
+  const em = emailsOf(id); if (!em.length) return;
+  S.open = id; S.mail = { id, to: preferred && em.includes(preferred) ? preferred : em[0], personal: "" }; openSheet(); drawMail();
+}
+function drawMail() {
+  const c = S.mail, id = c.id, l = S.leads[id], s = S.scores[id], en = S.enrich[id] || null, m = S.meta[id] || {};
+  const a = assess({ lead: l, enrich: en, email: c.to, profile: profile(), meta: m, suppression: suppressSet(), sentToday: sentToday() });
+  const r = buildEmail({ lead: l, enrich: en, scored: s, profile: profile(), reportUrl: m.reportUrl || "", personalLine: c.personal, basis: a.basis, to: [c.to], now: new Date() });
+  c.r = r; c.a = a;
+  const ems = emailsOf(id);
+  const to = ems.length > 1 ? h("select", {}, ems.map((e) => h("option", { value: e }, e))) : h("input", { readonly: true, value: c.to });
+  to.value = c.to; to.addEventListener("change", () => { c.to = to.value; drawMail(); });
+  const per = h("textarea", { rows: 2, placeholder: "Optional: one personal line, e.g. “Loved the new patio photos.”" }); per.value = c.personal;
+  per.addEventListener("input", () => { c.personal = per.value; clearTimeout(drawMail.t); drawMail.t = setTimeout(() => { const f = $("sheetBody").querySelector("iframe"); if (f) { const b = buildEmail({ lead: l, enrich: en, scored: s, profile: profile(), reportUrl: m.reportUrl || "", personalLine: c.personal, basis: a.basis, to: [c.to], now: new Date() }); c.r = b; f.srcdoc = frame(b.html); } }, 250); });
+  $("sheetBody").replaceChildren(
+    h("div", { class: "sh-head" }, h("div", {}), h("div", {}, h("h2", { id: "sheetTitle" }, "Email " + l.name), h("div", { class: "fine" }, "Review, then copy into Gmail")), h("button", { class: "x", type: "button", "aria-label": "Close", onclick: closeSheet }, "✕")),
+    h("div", { class: "tp" },
+      a.checks.filter((x) => x.level !== "info").map((x) => h("div", { class: "warn " + (x.level === "block" ? "block" : x.level === "ok" ? "ok" : "") }, x.text)),
+      h("label", {}, "To", to), h("label", {}, "Subject", h("input", { readonly: true, value: r.subject })), h("label", {}, "Your personal line", per),
+      h("iframe", { class: "prev", sandbox: "", title: "Email preview", srcdoc: frame(r.html) }),
+      h("p", { class: "fine" }, "Why they're getting it: " + r.reason),
+      h("div", { class: "actions" },
+        h("button", { type: "button", class: "primary", disabled: !a.allowed, onclick: copyMail }, "Copy email"),
+        h("button", { type: "button", disabled: !a.allowed, onclick: () => window.open(gmailComposeUrl(c.to, r.subject, c.r.text), "_blank", "noopener") }, "Open in Gmail"),
+        h("button", { type: "button", class: "lime", disabled: !a.allowed, onclick: markSent }, "I sent it"),
+        h("button", { type: "button", class: "ghost", onclick: () => { S.mail = null; drawSheet(); } }, "Back"))));
+  $("sheetBody").querySelector(".x").focus({ preventScroll: true });
+}
+const frame = (html) => `<!doctype html><meta charset="utf-8"><body style="margin:0">${html}</body>`;
+async function copyMail() {
+  const r = S.mail.r;
+  try {
+    if (window.ClipboardItem) await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([r.html], { type: "text/html" }), "text/plain": new Blob([r.text], { type: "text/plain" }) })]);
+    else await navigator.clipboard.writeText(r.text);
+    toast("Copied. Paste into a new Gmail message.");
+  } catch { toast("Copy blocked by the browser. Use Open in Gmail."); }
+}
+function markSent() {
+  const c = S.mail, id = c.id, l = S.leads[id], m = S.meta[id] || {};
+  if (!c.a.allowed) return;
+  S.log.push(consentRecord({ lead: l, enrich: S.enrich[id], email: c.to, assessment: c.a, subject: c.r.subject, profile: profile() }));
+  S.meta[id] = { ...m, status: "Emailed", emailCount: (m.emailCount || 0) + 1, emailedAt: new Date().toISOString() };
+  save(); rescore(id); renderList(); S.mail = null; drawSheet(); toast(`Logged. ${sentToday()} sent today.`);
+}
+
+// ---------- settings + sender profile (with live preview)
+const parseLines = (t, withDesc) => String(t || "").split("\n").map((x) => x.trim()).filter(Boolean).map((x) => { const [name, url, ...d] = x.split("|").map((p) => p.trim()); return withDesc ? { name: name || "", url: url || "", blurb: d.join(" | ") } : { name: name || "", url: url || "" }; });
+const toLines = (arr, withDesc) => (arr || []).map((w) => [w.name, w.url, withDesc ? w.blurb || "" : null].filter((x) => x != null).join(" | ").replace(/( \| )+$/, "")).join("\n");
+function openSettings(first) {
+  openSheet(); $("sheet").querySelector(".panel").classList.add("wide"); const p = { ...profile() }; const f = {};
+  const inp = (k, label, ph, type = "text") => { const i = h("input", { type, placeholder: ph || "", autocomplete: "off" }); i.value = p[k] || ""; i.addEventListener("input", () => { p[k] = i.value; prev(); }); f[k] = i; return h("label", {}, label, i); };
+  const area = (k, label, ph, rows = 3, get = (x) => x || "", set = (v) => v) => { const t = h("textarea", { rows, placeholder: ph || "" }); t.value = get(p[k]); t.addEventListener("input", () => { p[k] = set(t.value); prev(); }); return h("label", {}, label, t); };
+  const off = h("select", {}, OFFERS.map((o) => h("option", { value: o.id }, o.label))); off.value = p.offerId; off.addEventListener("change", () => { p.offerId = off.value; prev(); });
+  const hex = h("input", { placeholder: "#0b1020", "aria-label": "Brand colour hex" }); hex.value = p.accent || ""; hex.addEventListener("input", () => { p.accent = hex.value.trim(); sw(); prev(); });
+  const swBox = h("div", { class: "sw" }); const sw = () => swBox.replaceChildren(...SWATCHES.map(([c, n]) => h("button", { type: "button", style: `background:${c};border-color:${c}`, "aria-label": n, "aria-pressed": String(p.accent === c), onclick: () => { p.accent = c; hex.value = c; sw(); prev(); } }))); sw();
+  const att = h("input", { type: "checkbox" }); att.checked = !!p.attested; att.addEventListener("change", () => { p.attested = att.checked; p.attestedAt = att.checked ? new Date().toISOString() : null; prev(); });
+  const status = h("div", {}), frameEl = h("iframe", { class: "prev", sandbox: "", title: "Live email preview" });
+  const supp = h("textarea", { rows: 4, placeholder: "One per line: an email, a domain, or a website" }); supp.value = S.suppress.join("\n");
+  function prev() {
+    const pr = profileProblems(p); status.replaceChildren(pr.length ? h("div", { class: "warn" }, h("b", {}, "Still needed: "), pr.map((x) => x.text).join("; ")) : h("div", { class: "warn ok" }, "Profile complete. You can email."));
+    clearTimeout(prev.t); prev.t = setTimeout(() => {
+      const lead = { id: "sample", name: "Maple Leaf Bakery", catId: "bakery", catLabel: "Bakeries & pastry shops", city: "Guelph", website: "", email: "hello@mapleleafbakery.ca" };
+      const sc = scoreLead(lead, null, { now: new Date(), general: !offerById(p.offerId).scan });
+      try { frameEl.srcdoc = frame(buildEmail({ lead, enrich: null, scored: sc, profile: { ...p, name: p.name || "Your Name", business: p.business || "Your Business" }, to: [lead.email], now: new Date() }).html); } catch { /* keep last preview */ }
+    }, 200);
+  }
+  const hint = offerById(p.offerId);
+  // --- autofill from the sender's own website
+  const urlIn = h("input", { type: "url", placeholder: "yourbusiness.ca", autocomplete: "url", inputmode: "url", "aria-label": "Your website address" }); urlIn.value = p.website || "";
+  const found = h("div", { class: "found", "aria-live": "polite" }); const logoPrev = h("div", { class: "logo-prev" });
+  const showLogo = () => { logoPrev.replaceChildren(); if (/^https:\/\//.test(p.logoUrl || "")) logoPrev.append(h("img", { src: p.logoUrl, alt: "Your logo", referrerpolicy: "no-referrer", onerror: (e) => { e.target.replaceWith(h("span", { class: "fine" }, "Logo link didn't load. Paste a different one below.")); } })); };
+  const setF = (k, v) => { p[k] = v; if (f[k]) f[k].value = v; };
+  const pull = h("button", { type: "button", class: "lime", onclick: async () => {
+    const v = urlIn.value.trim(); if (!v) { found.textContent = "Type your website address first."; return; }
+    pull.disabled = true; pull.textContent = "Reading your site…"; found.textContent = "";
+    try {
+      const r = await fetch("/api/ll-brand", { method: "POST", headers: headers(), body: JSON.stringify({ url: v }) }); const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `Couldn't read that site (${r.status}).`);
+      if (j.status !== "ok") throw new Error(j.status === "bad_url" ? "That doesn't look like a website address." : "Couldn't open that site. Check the address, or fill the fields in by hand.");
+      const got = [];
+      const fillIf = (k, v2, label) => { if (v2 && !String(p[k] || "").trim()) { setF(k, v2); got.push(label); } };
+      setF("website", j.website); fillIf("business", j.business, "business name"); fillIf("name", j.name, "your name"); fillIf("email", j.email, "email"); fillIf("phone", j.phone, "phone"); fillIf("address", j.address, "address"); fillIf("tagline", j.tagline, "tagline");
+      if (j.logoUrl) { setF("logoUrl", j.logoUrl); got.push("logo"); showLogo(); }
+      if (j.accent) { p.accent = j.accent; hex.value = j.accent; sw(); got.push("brand colour"); }
+      if (j.offerId && p.offerId === "web" && !p.pitch) { p.offerId = j.offerId; off.value = j.offerId; got.push("offer type"); }
+      if (!(p.work || []).length) { p.work = [{ name: j.business || hostOf(j.website), url: j.website, blurb: j.tagline || "" }]; got.push("your site in the work list"); }
+      const miss = []; if (!j.logoUrl) miss.push(j.logoNote || "logo"); if (!j.accent) miss.push("brand colour"); if (!j.email) miss.push("email"); if (!j.address) miss.push("mailing address");
+      found.replaceChildren(...[h("div", { class: "warn ok" }, got.length ? "Found: " + got.join(", ") + "." : "Nothing new to fill in."), miss.length ? h("div", { class: "warn" }, "Couldn't find: " + miss.join("; ") + ". Add by hand below.") : null].filter(Boolean));
+      prev();
+    } catch (e) { found.replaceChildren(h("div", { class: "warn block" }, String(e.message || e))); }
+    finally { pull.disabled = false; pull.textContent = "Pull my details"; }
+  } }, "Pull my details");
+  urlIn.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); pull.click(); } });
+  const magic = h("div", { class: "magic" }, h("h3", {}, "Start with your website"), h("p", { class: "fine" }, "We'll pull your logo, brand colours, contact details and address from it. Check what we found, then adjust anything."), h("div", { class: "magic-row" }, urlIn, pull), found, logoPrev);
+  showLogo();
+  $("sheetBody").replaceChildren(
+    h("div", { class: "sh-head" }, h("div", {}), h("div", {}, h("h2", { id: "sheetTitle" }, first ? "Set up your email" : "Settings"), h("div", { class: "fine" }, first ? "Two minutes. Your emails will look like the preview." : "Your sender profile and preferences")), h("button", { class: "x", type: "button", "aria-label": "Close", onclick: closeSheet }, "✕")),
+    h("div", { class: "tp" }, magic, h("div", { class: "prof-grid" },
+      h("div", {},
+        h("h3", {}, "Who's sending"), inp("name", "Your name", "Sam Rivera"), inp("business", "Business name", "Rivera Photo"), inp("email", "Reply-to email", "sam@riveraphoto.ca", "email"), inp("phone", "Phone (optional)", ""), inp("website", "Website (optional)", "https://"),
+        h("label", {}, "Mailing address (required by CASL)", (() => { const i = h("input", { placeholder: "123 King St W, Toronto, ON M5H 1A1", autocomplete: "off" }); i.value = p.address || ""; i.addEventListener("input", () => { p.address = i.value; prev(); }); return i; })()),
+        h("h3", { class: "sec" }, "What you offer"), h("label", {}, "Type", off),
+        area("pitch", "Your pitch (optional)", "Leave blank to use a ready-made one. Blank line = new paragraph. Use {business} {city} {category}.", 4),
+        area("bullets", "Bullet points (optional, one per line)", "", 3),
+        inp("ctaLabel", "Button text", "Reply to this email"), inp("ctaUrl", "Button link (optional, https://)", "https://calendly.com/you"),
+        h("h3", { class: "sec" }, "Look"), h("label", {}, "Brand colour", swBox, hex), inp("logoUrl", "Logo link (optional, https://…png)", "https://"),
+        area("work", "Your work (one per line: Name | https://link | short description)", "Smith Bakery site | https://smithbakery.ca | Site and photos", 4, (a) => toLines(a, true), (v) => parseLines(v, true)),
+        area("cases", "Case studies (Name | https://link)", "", 3, (a) => toLines(a, false), (v) => parseLines(v, false)),
+        h("div", { class: "sh-sec" }, h("label", { class: "chk", style: "margin:0" }, att, "I'll only email businesses that publish their address, I'll honour opt-outs within 10 business days, and what I offer is relevant to them."))),
+      h("div", {}, h("h3", {}, "Live preview"), status, frameEl, h("p", { class: "fine" }, "Sample business shown. Real emails use what's found on each business's site."))),
+      h("div", { class: "sh-sec" }, h("h3", {}, "Do not contact"), h("p", { class: "fine" }, "Anyone here is blocked from every email, now and later."), supp),
+      h("div", { class: "actions" }, isOwnerRole() ? h("a", { class: "btn", href: "/admin/" }, "Admin") : null,
+        h("button", { type: "button", onclick: () => { S.cred = null; store.del("cred"); closeSheet(); showGate(); } }, "Sign out"),
+        h("button", { type: "button", class: "danger", onclick: () => { if (!confirm("Delete all saved businesses, notes and scans from this browser? Your profile and consent log stay.")) return; S.leads = {}; S.enrich = {}; S.meta = {}; S.ids = []; S.scores = {}; save(); renderList(); $("results").classList.add("hidden"); closeSheet(); } }, "Clear saved leads")),
+      h("p", { class: "fine" }, `Offer: ${hint.label}. LazyLeads is a tool, not legal advice.`)),
+    h("div", { class: "quick" }, h("button", { type: "button", onclick: closeSheet }, "Close"), h("button", { type: "button", class: "lime", id: "saveSet", onclick: () => {
+        S.profile = p; store.set("profile", p);
+        S.suppress = supp.value.split("\n").map((x) => x.trim().toLowerCase()).filter(Boolean); save(); rescoreAll(); renderList(); closeSheet(); toast(profileProblems(p).length ? "Saved. Profile still incomplete." : "Saved.");
+      } }, "Save")));
+  prev();
+}
+
+function exportCsv() {
+  const head = ["Score", "Tier", "Business", "Category", "Type", "Email", "Phone", "Website", "City", "Province", "Facebook", "Instagram", "People", "Status", "Best move", "Notes"];
+  const rows = visibleIds().map((id) => { const l = S.leads[id], s = S.scores[id], en = S.enrich[id], m = S.meta[id] || {}; return [s.total, s.tier, l.name, l.catLabel, s.trackLabel, emailsOf(id).join("; "), phoneOf(id), (en && en.finalUrl) || l.website, l.city, l.province, (en && en.socials && en.socials.facebook) || l.facebook, (en && en.socials && en.socials.instagram) || l.instagram, ((en && en.people) || []).map((p) => p.name).join("; "), m.status || "New", s.bestMove.label, m.notes || ""]; });
+  download("lazyleads.csv", csv(head, rows));
+}
+
+// ---------- boot
+function init() {
+  initForm();
+  $("gateForm").addEventListener("submit", async (e) => {
+    e.preventDefault(); const v = $("gateIn").value.trim(); if (!v) return;
+    $("gateMsg").textContent = "Checking…"; $("gateMsg").className = "msg";
+    try { await enter({ kind: /^LL-/i.test(v) ? "code" : "key", value: /^LL-/i.test(v) ? v.toUpperCase() : v }); } catch (err) { showGate(String(err.message)); }
+  });
+  $("btnSettings").onclick = () => openSettings(false);
+  $("btnEnrichAll").onclick = enrichVisible; $("btnStop").onclick = () => { S.stop = true; };
+  $("btnCsv").onclick = exportCsv;
+  $("btnLog").onclick = () => { if (!S.log.length) { toast("Nothing logged yet."); return; } download("lazyleads-consent-log.csv", csv(CONSENT_HEAD, S.log.map(consentRow))); };
+  $("sheet").addEventListener("click", (e) => { if (e.target === $("sheet")) closeSheet(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("sheet").classList.contains("hidden")) closeSheet(); });
+  if (S.cred) enter(S.cred).catch((err) => showGate(/Failed to fetch|NetworkError/i.test(err.message) ? "Couldn't reach the server. Check your connection." : err.message));
+  else showGate();
+}
+init();
+window.__LL = { S, runSearch, openCard, enter }; // handy for tests

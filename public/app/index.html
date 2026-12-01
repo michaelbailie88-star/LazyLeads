@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#0E1A0C">
+<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png"><link rel="apple-touch-icon" href="/img/apple-touch-icon.png"><title>LazyLeads</title>
+<link rel="stylesheet" href="/ds.css"><link rel="stylesheet" href="app.css">
+</head><body>
+<header class="dark topbar"><div class="wrap bar">
+  <a class="brand" href="/app/"><img class="mk" src="/img/mark.png" alt="" width="34" height="34"><span>Lazy<b>Leads</b></span></a>
+  <div class="bar-r"><span class="pill hidden" id="scansLeft"></span><button class="sm" id="btnSettings" type="button">Settings</button></div>
+</div></header>
+
+<section id="gate" class="wrap gate hidden">
+  <div class="card"><img class="gatelogo" src="/img/logo.jpg" alt="LazyLeads" width="180" height="182"><h1 class="h-sm">Welcome</h1>
+   <p>Enter the invite code you were sent. It looks like <b>LL-ABCD-EFGH</b>.</p>
+   <form id="gateForm"><label>Invite code <input id="gateIn" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label>
+   <button class="primary" type="submit">Continue</button><p class="msg" id="gateMsg" role="status"></p></form>
+   <p class="fine">No code? <a href="/#access">Request one</a>.</p></div>
+</section>
+
+<main id="main" class="wrap hidden">
+ <form id="searchForm" class="card search" novalidate>
+  <div class="row two">
+   <label>Where <input id="where" placeholder="City or town, e.g. Guelph" autocomplete="off" required></label>
+   <label>Province <select id="province"></select></label>
+  </div>
+  <div class="row two">
+   <label>Business type <select id="category"></select></label>
+   <label>Or type anything <input id="keyword" placeholder="bakery, small business, salon…" autocomplete="off"></label>
+  </div>
+  <div class="row two">
+   <label>How far <select id="scope"><option value="city">This city or town only</option><option value="10">City + 10 km around</option><option value="25">City + 25 km around</option><option value="50">City + 50 km around</option></select></label>
+   <div class="goes"><button class="primary" id="btnSearch" type="submit">Find businesses</button></div>
+  </div>
+  <p class="explain" id="explain" aria-live="polite"></p>
+  <p class="msg" id="msg" role="status"></p>
+  <div id="placePick" class="hidden"></div>
+  <div id="nudge" class="hidden"></div>
+ </form>
+
+ <section id="results" class="hidden">
+  <div class="toolbar">
+   <div class="count" id="count"></div>
+   <details class="filters"><summary>Filter</summary>
+    <div class="row three">
+     <label>Show <select id="fTier"><option value="">All</option><option value="hot">Hot only</option><option value="warm">Warm and up</option><option value="cool">Cool and up</option></select></label>
+     <label>Status <select id="fStatus"><option value="">Any</option></select></label>
+     <div><label class="chk"><input type="checkbox" id="fEmail">Has a published email</label><label class="chk"><input type="checkbox" id="fHide" checked>Hide chains &amp; skips</label></div>
+    </div></details>
+   <div class="tools"><button class="sm" id="btnEnrichAll" type="button">Scan sites</button><button class="sm hidden" id="btnStop" type="button">Stop</button><button class="sm" id="btnCsv" type="button">Export CSV</button><button class="sm" id="btnLog" type="button">Consent log</button></div>
+  </div>
+  <div class="progress hidden" id="progress"><i></i></div>
+  <div id="list" class="list"></div>
+ </section>
+</main>
+
+<div id="sheet" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="sheetTitle"><div class="panel"><div id="sheetBody"></div></div></div>
+<div class="toast hidden" id="toast" role="status"></div>
+<script type="module" src="app.js"></script>
+</body></html>

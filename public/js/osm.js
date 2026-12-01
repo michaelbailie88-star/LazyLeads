@@ -1,0 +1,159 @@
+// Free, key-less search over OpenStreetMap: Nominatim (place lookup) + Overpass (businesses).
+// Both allow browser (CORS) requests, so searching costs nothing and needs no server.
+import { CATEGORIES, categoryById, provinceCode, provinceName } from "./categories.js";
+
+export const NOMINATIM = "https://nominatim.openstreetmap.org/search";
+export const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
+
+export function placeQuery(where, province) {
+  const w = String(where || "").trim();
+  const pn = province ? provinceName(province) : "";
+  return [w, pn, "Canada"].filter(Boolean).join(", ");
+}
+export function nominatimUrl(where, province) {
+  const p = new URLSearchParams({ q: placeQuery(where, province), format: "jsonv2", addressdetails: "1", limit: "6", countrycodes: "ca", "accept-language": "en" });
+  return `${NOMINATIM}?${p}`;
+}
+// Keep only genuine places inside Canada, best first. If a province was chosen, it must match.
+export function pickPlaces(results, province) {
+  const want = province ? provinceName(province).toLowerCase() : "";
+  const ok = (results || []).filter((r) => r && r.lat && r.lon && (!want || String((r.address && r.address.state) || "").toLowerCase() === want || (want === "quebec" && /qu[eé]bec/i.test((r.address && r.address.state) || ""))));
+  const rank = (r) => (r.osm_type === "relation" ? 2 : 0) + (/^(boundary|place)$/.test(r.category || r.class || "") ? 1 : 0);
+  return ok.map((r, i) => ({ r, i })).sort((a, b) => rank(b.r) - rank(a.r) || a.i - b.i).map((x) => ({
+    label: String(r_label(x.r)), osmType: x.r.osm_type, osmId: x.r.osm_id, lat: +x.r.lat, lon: +x.r.lon, province: provinceCode((x.r.address && x.r.address.state) || ""), city: (x.r.address && (x.r.address.city || x.r.address.town || x.r.address.village || x.r.address.municipality || x.r.address.county)) || x.r.name || "",
+    area: x.r.osm_type === "relation" && /^(boundary|place)$/.test(x.r.category || x.r.class || "") ? 3600000000 + Number(x.r.osm_id) : null,
+  }));
+}
+function r_label(r) { return String(r.display_name || "").split(",").slice(0, 3).join(",").trim(); }
+
+const escRe = (s) => String(s).replace(/[\\"]/g, "\\$&");
+const SAFE_TERM = (s) => String(s || "").replace(/[^\p{L}\p{N} &'\-]/gu, "").trim().slice(0, 40);
+const EXCLUDE = '[!"highway"][!"railway"][!"waterway"][!"natural"][!"boundary"][!"landuse"][!"route"]';
+const BIZ_KEYS = ["office", "craft", "shop", "amenity", "healthcare", "leisure", "tourism"];
+const TAG_GUESS_KEYS = ["shop", "craft", "office", "amenity", "healthcare", "leisure", "tourism"];
+const NOISE_AMENITY = "parking|parking_space|parking_entrance|bench|waste_basket|waste_disposal|toilets|bicycle_parking|shelter|drinking_water|post_box|vending_machine|atm|charging_station|fuel|school|kindergarten_building|bus_station|recycling|grave_yard|clock|hunting_stand|telephone|fire_station|police|courthouse|townhall|public_building|library|hospital|university|college_building|ev_charging";
+// Overpass regex is POSIX-style: make \b portable.
+export const portableRe = (re) => String(re).replace(/\\\//g, "/").replace(/\\b(?=\w)/g, "(^|[^a-zA-Z])").replace(/\\b/g, "($|[^a-zA-Z])");
+
+// plan: output of intent.resolve(). scope: { mode: "area" | "around", radiusKm }.
+export function buildQuery({ place, plan, scope = {}, limit = 3000 }) {
+  if (!plan) throw new Error("Nothing to search for.");
+  const mode = scope.mode === "around" || !place.area ? "around" : "area";
+  const radius = Math.round(Math.min(60, Math.max(2, scope.radiusKm || 12)) * 1000);
+  const S = mode === "area" ? "(area.a)" : `(around:${radius},${place.lat.toFixed(5)},${place.lon.toFixed(5)})`;
+  const cats = (plan.cats || []).map(categoryById).filter(Boolean);
+  const lines = [];
+  // tags, grouped by key so a 20-category group search stays one short clause per key
+  const byKey = new Map();
+  for (const c of cats) for (const [k, v] of c.tags) { if (!byKey.has(k)) byKey.set(k, new Set()); byKey.get(k).add(v); }
+  for (const [k, vs] of byKey) lines.push(`nwr["${k}"~"^(${[...vs].join("|")})$"]["name"]${S};`);
+  const nameRes = cats.map((c) => c.names).filter(Boolean);
+  if (nameRes.length) {
+    const re = escRe(portableRe(nameRes.map((n) => `(${n})`).join("|")));
+    for (const k of BIZ_KEYS) lines.push(`nwr["name"~"${re}",i]["${k}"]${EXCLUDE}${S};`);
+  }
+  for (const raw of plan.terms || []) {
+    const t = SAFE_TERM(raw); if (t.length < 2) continue;
+    for (const k of BIZ_KEYS) lines.push(`nwr["name"~"${escRe(t)}",i]["${k}"]${EXCLUDE}${S};`);
+    const slug = t.toLowerCase().replace(/[\s-]+/g, "_");
+    if (/^[a-z_]{3,30}$/.test(slug)) for (const k of TAG_GUESS_KEYS) lines.push(`nwr["${k}"="${slug}"]["name"]${S};`); // "tattoo" -> shop=tattoo
+  }
+  if (plan.broad) {
+    lines.push(`nwr["name"]["shop"]${S};`, `nwr["name"]["craft"]${S};`, `nwr["name"]["healthcare"]${S};`);
+    lines.push(`nwr["name"]["office"]["office"!~"^(government|diplomatic|political_party|religion|research|educational_institution|ngo|association|foundation)$"]${S};`);
+    lines.push(`nwr["name"]["amenity"]["amenity"!~"^(${NOISE_AMENITY})$"]${S};`);
+    lines.push(`nwr["name"]["leisure"~"^(fitness_centre|sports_centre|spa|dance|bowling_alley|amusement_arcade|escape_game|miniature_golf|trampoline_park|yoga|golf_course|water_park)$"]${S};`);
+    lines.push(`nwr["name"]["tourism"~"^(hotel|motel|guest_house|hostel|chalet|apartment|attraction|gallery|museum)$"]${S};`);
+  }
+  if (!lines.length) throw new Error("Nothing to search for.");
+  const head = mode === "area" ? `area(${place.area})->.a;\n` : "";
+  return `[out:json][timeout:90];\n${head}(\n  ${lines.join("\n  ")}\n);\nout center tags ${limit};`;
+}
+
+const first = (v) => String(v || "").split(";")[0].trim();
+function normSite(v) {
+  let s = first(v);
+  if (!s) return "";
+  if (!/^https?:\/\//i.test(s)) s = "https://" + s.replace(/^\/\//, "");
+  try { const u = new URL(s); return /\./.test(u.hostname) ? u.href : ""; } catch { return ""; }
+}
+function normSocial(v, base) {
+  const s = first(v);
+  if (!s) return "";
+  if (/^https?:\/\//i.test(s)) return s;
+  if (/^[a-z0-9._-]+$/i.test(s)) return base + s;
+  return "";
+}
+export function fmtPhone(v) {
+  const d = first(v).replace(/[^\d]/g, "").replace(/^1(?=\d{10}$)/, "");
+  return /^\d{10}$/.test(d) ? `+1 (${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : first(v);
+}
+
+export function normName(s) {
+  return String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/['’`]/g, "").replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+const humanize = (v) => String(v || "").replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+const LABEL_KEYS = ["shop", "craft", "healthcare", "office", "amenity", "leisure", "tourism"];
+const compiled = new Map();
+const nameRe = (c) => { if (!c.names) return null; if (!compiled.has(c.id)) { try { compiled.set(c.id, new RegExp(c.names, "i")); } catch { compiled.set(c.id, null); } } return compiled.get(c.id); };
+// Which of our categories is this OSM element? Tags first (most reliable), then names. Falls back to a readable tag label.
+export function inferCategory(tags, hint = []) {
+  const t = tags || {};
+  const pool = hint.length ? [...hint.map(categoryById).filter(Boolean), ...CATEGORIES] : CATEGORIES;
+  for (const c of pool) for (const [k, v] of c.tags) if (t[k] === v) return { id: c.id, label: c.label };
+  const nm = t.name || "";
+  for (const c of pool) { const re = nameRe(c); if (re && re.test(nm)) return { id: c.id, label: c.label }; }
+  for (const k of LABEL_KEYS) if (t[k] && t[k] !== "yes") return { id: "", label: humanize(String(t[k]).split(";")[0]) };
+  return { id: "", label: "Local business" };
+}
+
+export function parseElements(elements, { cats = [], place } = {}) {
+  const out = new Map();
+  for (const el of elements || []) {
+    const t = el.tags || {};
+    const name = (t.name || "").trim();
+    if (!name) continue;
+    const lat = el.lat ?? (el.center && el.center.lat), lon = el.lon ?? (el.center && el.center.lon);
+    const website = normSite(t.website || t["contact:website"] || t.url);
+    const inf = inferCategory(t, cats);
+    const lead = {
+      id: `${String(el.type || "n")[0]}${el.id}`, name, catId: inf.id, catLabel: inf.label,
+      lat: lat ?? null, lon: lon ?? null,
+      website, phone: fmtPhone(t.phone || t["contact:phone"] || ""), email: first(t.email || t["contact:email"]).toLowerCase(),
+      facebook: normSocial(t["contact:facebook"] || t.facebook, "https://facebook.com/"), instagram: normSocial(t["contact:instagram"] || t.instagram, "https://instagram.com/"),
+      street: [t["addr:housenumber"], t["addr:street"]].filter(Boolean).join(" "), city: t["addr:city"] || (place && place.city) || "",
+      province: provinceCode(t["addr:province"] || t["addr:state"] || "") || (place && place.province) || "", postcode: t["addr:postcode"] || "",
+      hours: t.opening_hours || "", brand: t.brand || t["brand:wikidata"] || t["brand:wikipedia"] || "", operator: t.operator || t.owner || "",
+      source: "OpenStreetMap",
+    };
+    const keyA = normName(name) + "|" + lead.phone.replace(/\D/g, "");
+    const keyB = normName(name) + "|" + (lat != null ? lat.toFixed(3) + "," + lon.toFixed(3) : el.id);
+    const k = lead.phone ? keyA : keyB;
+    const prev = out.get(k);
+    if (!prev) out.set(k, lead);
+    else for (const f of Object.keys(lead)) if (!prev[f] && lead[f]) prev[f] = lead[f]; // merge duplicate mappings of the same business
+  }
+  return [...out.values()];
+}
+
+export async function geocode(where, province, fetcher = fetch) {
+  const r = await fetcher(nominatimUrl(where, province), { headers: { accept: "application/json" } });
+  if (!r.ok) throw new Error("Place lookup failed (" + r.status + "). Try again in a moment.");
+  const places = pickPlaces(await r.json(), province);
+  if (!places.length) throw new Error("Couldn't find that place in Canada. Check the spelling or pick a province.");
+  return places;
+}
+export async function overpass(query, fetcher = fetch) {
+  let lastErr;
+  for (const ep of OVERPASS) {
+    try {
+      const r = await fetcher(ep, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "data=" + encodeURIComponent(query) });
+      if (!r.ok) { lastErr = new Error("Map server busy (" + r.status + ")"); continue; }
+      const j = await r.json();
+      if (j && j.remark && /error|timeout|out of memory/i.test(j.remark) && !(j.elements || []).length) { lastErr = new Error("That area is too big for one search. Try a city, or add a smaller place."); continue; }
+      return j.elements || [];
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error("Map search failed.");
+}

@@ -1,0 +1,109 @@
+// Builds a tailored outreach email (designed HTML + plain text) from the sender's profile and what was found on the business.
+// Every dynamic value is HTML-escaped. Nothing guesses at facts: if a thing wasn't found, it isn't claimed.
+import { siteFindings, hostOf } from "./score.js";
+import { HINDSITED } from "./config.js";
+import { effective } from "./profile.js";
+import { basisSentence } from "./casl.js";
+import { esc, fill, lc, textOn, hexOk } from "./util.js";
+
+export { esc };
+export const hindsitedLink = (siteUrl) => `${HINDSITED}/?scan=${encodeURIComponent(siteUrl)}`;
+
+export function greetingName(enrich) {
+  const p = enrich && enrich.people && enrich.people.find((x) => x.confidence === "high" || x.confidence === "medium");
+  return p ? p.name.split(/\s+/)[0] : "";
+}
+
+const FONT = "Arial,Helvetica,sans-serif";
+// Returns { subject, text, html, to, findings, reason }
+export function buildEmail({ lead, enrich, scored, profile, reportUrl = "", personalLine = "", basis = null, to = null, now = new Date() }) {
+  const eff = effective(profile);
+  const track = scored.track;
+  const siteUrl = (enrich && (enrich.finalUrl || enrich.site)) || lead.website || "";
+  const host = hostOf(siteUrl);
+  const first = greetingName(enrich);
+  const hello = first ? `Hi ${first},` : "Hi there,";
+  const category = lc(lead.catLabel || "local").replace(/s$/, "");
+  const where = lead.city ? ` in ${lead.city}` : "";
+  const vars = { business: lead.name, city: lead.city || "your area", category, host: host || "your site", me: profile.name, mybiz: profile.business, first: first || "there" };
+  const T = (s) => fill(s, vars);
+  const addr = to || [...new Set([...(((enrich && enrich.emails) || []).map((e) => e.email)), lead.email].filter(Boolean))];
+  const accent = hexOk(profile.accent) ? profile.accent : "#0b1020", onAccent = textOn(accent);
+  const useScan = eff.offer.scan && track === "B" && !!enrich && !!enrich.signals;
+  const fnd = useScan ? siteFindings(enrich.signals, { host, now }) : { issues: [], good: [] };
+  const topIssues = fnd.issues.slice(0, 4), works = fnd.good.slice(0, 3);
+  const link = useScan && siteUrl ? (reportUrl || hindsitedLink(siteUrl)) : "";
+  const noSite = eff.offer.scan && track === "A";
+
+  let subject, paras = [];
+  if (noSite) subject = T(eff.offer.subjectNoSite);
+  else if (useScan && topIssues.length) subject = `Quick look at ${host}: ${topIssues.length} thing${topIssues.length > 1 ? "s" : ""} worth fixing`;
+  else subject = T(profile.subject && profile.subject.trim() ? profile.subject : eff.offer.subject);
+
+  if (useScan) paras.push(`I took a look at ${host} while researching ${category} businesses${where}, and ran it through a free website check (it's called HindSited).`);
+  else if (noSite) paras.push(`I came across ${lead.name}${where} while looking at ${category} businesses in the area, and I couldn't find a website of your own for it${(lead.facebook || lead.instagram || (enrich && enrich.socials && Object.keys(enrich.socials).length)) ? ", only a social page" : ""}.`);
+  else paras.push(`I came across ${lead.name}${where} while looking at ${category} businesses in the area.`);
+  (noSite ? eff.pitchNoSite : eff.pitch).forEach((p) => paras.push(T(p)));
+  if (useScan && !topIssues.length) paras.splice(1, 0, "Honestly, the site passes the basics. If you ever want it refreshed or want a second pair of eyes on it, I'm happy to help.");
+  const bullets = eff.bullets.map(T);
+
+  const reason = basisSentence(basis || { type: "own-site", host: host || "your website" }, lead, eff.offer.label);
+  const unsubMail = `mailto:${profile.email}?subject=${encodeURIComponent("Unsubscribe")}`;
+  const unsubLine = `If you'd rather not hear from me, just reply "no thanks" (or use this link: ${unsubMail}) and I'll remove you right away.`;
+  const sig = [profile.name, profile.business, profile.website, profile.email, profile.phone, profile.address].filter(Boolean);
+  const cta = profile.ctaUrl && profile.ctaUrl.trim() ? profile.ctaUrl.trim() : `mailto:${profile.email}?subject=${encodeURIComponent("Re: " + subject)}`;
+  const ctaLabel = (profile.ctaLabel || "Reply to this email").slice(0, 40);
+  const work = (profile.work || []).filter((w) => w.url), cases = (profile.cases || []).filter((w) => w.url);
+
+  // ---------------- plain text
+  const t = [hello, ""];
+  if (personalLine.trim()) t.push(personalLine.trim(), "");
+  paras.forEach((p) => t.push(p, ""));
+  if (works.length) { t.push("What's working:"); works.forEach((g) => t.push("- " + g.customer)); t.push(""); }
+  if (topIssues.length) { t.push("What's holding it back:"); topIssues.forEach((i) => t.push("- " + i.customer)); t.push(""); }
+  if (bullets.length) { t.push("What you get:"); bullets.forEach((b) => t.push("- " + b)); t.push(""); }
+  if (link) t.push(`Here's the full report on ${host}: ${link}`, "");
+  if (work.length) { t.push("A few things I've built:"); work.forEach((s) => t.push(`- ${s.name}: ${s.url}${s.blurb ? " (" + s.blurb + ")" : ""}`)); t.push(""); }
+  if (cases.length) { t.push("Case studies:"); cases.forEach((s) => t.push(`- ${s.name}: ${s.url}`)); t.push(""); }
+  t.push("Thanks for your time,", "", ...sig, "");
+  if (reason) t.push(reason);
+  t.push(unsubLine);
+  const text = t.join("\n");
+
+  // ---------------- designed HTML (table layout, inline styles: pastes cleanly into Gmail)
+  const P = (s) => `<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:#1f2937">${esc(s)}</p>`;
+  const H = (s) => `<p style="margin:18px 0 6px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#475569">${esc(s)}</p>`;
+  const UL = (title, items, color) => items.length ? `<p style="margin:18px 0 6px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:${color}">${esc(title)}</p><ul style="margin:0 0 14px;padding-left:20px">${items.map((b) => `<li style="margin:0 0 7px;font-size:15px;line-height:1.55;color:#1f2937">${esc(b)}</li>`).join("")}</ul>` : "";
+  const btn = (href, label, solid = true) => `<a href="${esc(href)}" style="display:inline-block;${solid ? `background:${accent};color:${onAccent};` : `background:#ffffff;color:${accent};border:2px solid ${accent};`}text-decoration:none;font-weight:700;font-size:15px;padding:${solid ? "13px 24px" : "11px 22px"};border-radius:8px">${esc(label)}</a>`;
+  const logo = profile.logoUrl && /^https:\/\//i.test(profile.logoUrl) ? `<img src="${esc(profile.logoUrl)}" alt="${esc(profile.business)}" height="36" style="display:block;height:36px;max-width:220px;border:0">` : `<span style="color:${onAccent};font-size:18px;font-weight:800;letter-spacing:-.01em">${esc(profile.business)}</span>`;
+  const html = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f6;padding:24px 0"><tr><td align="center">
+<table role="presentation" width="620" cellpadding="0" cellspacing="0" style="max-width:620px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden;font-family:${FONT}">
+<tr><td style="background:${accent};padding:20px 28px">${logo}${profile.tagline ? `<br><span style="color:${onAccent};opacity:.8;font-size:12px">${esc(profile.tagline)}</span>` : ""}</td></tr>
+<tr><td style="padding:26px 28px 8px">
+${P(hello)}${personalLine.trim() ? P(personalLine.trim()) : ""}${paras.map(P).join("")}
+${UL("What's working", works.map((g) => g.customer), "#047857")}${UL("What's holding it back", topIssues.map((i) => i.customer), "#b45309")}${UL("What you get", bullets, "#334155")}
+<p style="margin:18px 0 18px">${link ? btn(link, "See the full report on " + host) + "&nbsp;&nbsp;" + btn(cta, ctaLabel, false) : btn(cta, ctaLabel)}</p>
+</td></tr>
+${work.length || cases.length ? `<tr><td style="padding:6px 28px 4px">${work.length ? H("A few things I've built") + work.map((s) => `<p style="margin:0 0 7px;font-size:14px;line-height:1.5;color:#1f2937"><a href="${esc(s.url)}" style="color:${accent};font-weight:700;text-decoration:none">${esc(s.name)}</a>${s.blurb ? ` <span style="color:#64748b">- ${esc(s.blurb)}</span>` : ""}</p>`).join("") : ""}${cases.length ? H("Case studies") + `<p style="margin:0 0 14px;font-size:14px;line-height:1.9;color:#1f2937">${cases.map((s) => `<a href="${esc(s.url)}" style="color:${accent};text-decoration:none">${esc(s.name)}</a>`).join(" &nbsp;·&nbsp; ")}</p>` : ""}</td></tr>` : ""}
+<tr><td style="padding:8px 28px 22px"><p style="margin:0 0 14px;font-size:15px;color:#1f2937">Thanks for your time,</p><p style="margin:0;font-size:14px;line-height:1.6;color:#1f2937"><strong>${esc(profile.name)}</strong><br>${sig.slice(1).map(esc).join("<br>")}</p></td></tr>
+<tr><td style="background:#f8fafc;padding:14px 28px;border-top:1px solid #e5e7eb"><p style="margin:0;font-size:12px;line-height:1.55;color:#64748b">${reason ? esc(reason) + " " : ""}If you'd rather not hear from me, just reply "no thanks" or <a href="${esc(unsubMail)}" style="color:#64748b">unsubscribe here</a>, and I'll remove you right away.</p></td></tr>
+</table></td></tr></table>`;
+
+  return { subject, text, html, to: addr, findings: fnd, reason, noScanData: eff.offer.scan && track === "B" && !useScan };
+}
+
+export function gmailComposeUrl(to, subject, body) {
+  return `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(to)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body.slice(0, 1800))}`;
+}
+
+export function callScript({ lead, scored, enrich, profile }) {
+  const who = (enrich && enrich.people && enrich.people[0] && enrich.people[0].name) || "";
+  const eff = effective(profile);
+  const lines = [`Hi, is this ${who ? who.split(" ")[0] : "the owner of " + lead.name}? Hi, it's ${profile.name} from ${profile.business}. I'll be quick. Do you have 30 seconds?`];
+  if (eff.offer.scan && scored.track === "A") lines.push(`I was looking for ${lead.name} online and couldn't find a website for it. ${eff.offer.callPitch}. Do you have anything set up for customers who search for you?`);
+  else if (eff.offer.scan && enrich && enrich.signals) lines.push(`I ran ${hostOf(lead.website)} through a free website check and found a few things that are probably costing you customers. Can I send you the short report?`);
+  else lines.push(`${eff.offer.callPitch}, and I think it could help ${lead.name}. Can I send you a short email with the details?`);
+  lines.push("Whatever they say: ask for the best email to send it to, thank them, and note it on the card.");
+  lines.push('If it\'s a no: "No problem at all, thanks for your time." Then mark them Not interested.');
+  return lines;
+}

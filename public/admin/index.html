@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png"><link rel="apple-touch-icon" href="/img/apple-touch-icon.png"><title>LazyLeads admin</title><link rel="stylesheet" href="/ds.css">
+<style>
+ header.dark{padding:14px 0}.top{display:flex;justify-content:space-between;align-items:center;gap:12px}
+ .stats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:18px 0}@media(min-width:700px){.stats{grid-template-columns:repeat(4,1fr)}}
+ .stat b{display:block;font-size:1.8rem;letter-spacing:-.03em}
+ .stats .card:nth-child(1){background:var(--navy);color:#fff}.stats .card:nth-child(2){background:var(--lime)}.stats .card:nth-child(3){background:var(--hot)}.stats .card:nth-child(4){background:var(--cool)}
+ header.dark{background:linear-gradient(90deg,#0E1A0C,#223620);border-bottom:3px solid var(--lime)}
+ .code{font:700 1.05rem ui-monospace,Menlo,monospace;letter-spacing:.04em}
+ .item{display:grid;gap:8px;margin:10px 0}.item .meta{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+ .bar{height:8px;border-radius:99px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;background:var(--navy)}
+ .bar.hi i{background:var(--hot)}
+ .off{opacity:.85}.off .code,.off b{color:var(--muted)}
+</style></head><body>
+<header class="dark"><div class="wrap top"><b style="display:inline-flex;align-items:center;gap:10px"><img src="/img/mark.png" alt="" width="30" height="30" style="border-radius:50%;border:2px solid var(--lime)"><span>Lazy<span style="color:var(--lime)">Leads</span> admin</span></b><span><a href="/app/" style="color:#fff">Open app</a> <button class="sm hidden" id="out">Sign out</button></span></div></header>
+<main class="wrap" style="padding-top:20px;padding-bottom:60px">
+ <div class="card" id="login" style="max-width:440px;margin:30px auto">
+  <h2>Owner key</h2><p class="fine">The same LAZYLEADS_KEY you set in Netlify. Stays in this browser tab only.</p>
+  <label>Key <input id="key" type="password" autocomplete="off"></label>
+  <button class="primary" id="go">Sign in</button><p class="msg" id="lm" role="status"></p>
+ </div>
+ <div id="panel" class="hidden">
+  <div class="stats" id="stats"></div>
+  <div class="card"><h3>New invite code</h3>
+   <div class="row three"><label>Who is it for <input id="nLabel" placeholder="e.g. Sam, photographer"></label>
+   <label>Scans per month <input id="nLimit" type="number" min="1" max="5000" value="100"></label>
+   <label>Expires (optional) <input id="nExp" type="date"></label></div>
+   <label>Private note <input id="nNote" maxlength="200"></label>
+   <button class="lime" id="create">Create code</button> <span class="msg" id="cm" role="status"></span></div>
+  <h3 style="margin-top:24px">Codes</h3><div id="list"></div>
+ </div>
+</main><div class="toast hidden" id="toast"></div>
+<script>
+(function(){
+ var K="",$=function(i){return document.getElementById(i)};
+ function toast(t){var e=$("toast");e.textContent=t;e.classList.remove("hidden");clearTimeout(toast.t);toast.t=setTimeout(function(){e.classList.add("hidden")},2400)}
+ function el(tag,attrs){var e=document.createElement(tag);for(var k in attrs||{}){var v=attrs[k];if(k==="class")e.className=v;else if(k.slice(0,2)==="on")e.addEventListener(k.slice(2),v);else e.setAttribute(k,v)}
+  for(var i=2;i<arguments.length;i++){var c=arguments[i];if(c==null)continue;e.append(c.nodeType?c:document.createTextNode(String(c)))}return e}
+ function api(body){return fetch("/api/ll-admin",{method:"POST",headers:{"content-type":"application/json","x-ll-key":K},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||("Error "+r.status));return j})})}
+ function invite(code){return "Hi! Here's your LazyLeads invite code: "+code+"\nOpen "+location.origin+"/app/ and enter it when asked. It resets every month. Reply if you get stuck."}
+ function render(d){
+  var t=d.totals,s=$("stats");s.replaceChildren();
+  [["Codes",t.codes],["Active",t.active],["Scans this month",t.usedThisMonth],["Scans all time",t.allTime]].forEach(function(x){s.append(el("div",{class:"card stat"},el("b",{},x[1]),x[0]))});
+  var L=$("list");L.replaceChildren();
+  if(!d.codes.length)L.append(el("p",{class:"fine"},"No codes yet. Create the first one above."));
+  d.codes.forEach(function(c){
+   var pct=c.limit?Math.min(100,Math.round(c.used/c.limit*100)):0;
+   c.expired=!!(c.expiresAt&&new Date(c.expiresAt)<new Date());var off=c.revoked||c.expired;
+   var lim=el("input",{type:"number",min:"1",max:"5000",value:c.limit,"aria-label":"Monthly limit",style:"width:90px;min-height:36px"});
+   L.append(el("div",{class:"card item"+(off?" off":"")},
+    el("div",{class:"meta"},el("span",{class:"code"},c.code),el("b",{},c.label||"(no label)"),c.revoked?el("span",{class:"tag map"},"revoked"):c.expired?el("span",{class:"tag map"},"expired"):el("span",{class:"tag"},"active")),
+    el("div",{class:"bar"+(pct>=90?" hi":"")},el("i",{style:"width:"+pct+"%"})),
+    el("div",{class:"fine"},c.used+" of "+c.limit+" scans used this month · "+c.totalUsed+" all time"+(c.expiresAt?" · expires "+String(c.expiresAt).slice(0,10):"")+(c.note?" · "+c.note:"")),
+    el("div",{class:"meta"},
+     el("button",{class:"sm",onclick:function(){navigator.clipboard.writeText(invite(c.code)).then(function(){toast("Invite message copied")},function(){toast("Copy blocked")})}},"Copy invite"),
+     el("label",{style:"margin:0;display:flex;align-items:center;gap:6px"},"Limit",lim),
+     el("button",{class:"sm",onclick:function(){act({action:"update",code:c.code,patch:{limit:+lim.value}},"Limit saved")}},"Save"),
+     el("button",{class:"sm",onclick:function(){act({action:"update",code:c.code,patch:{resetUsage:true}},"Usage reset")}},"Reset usage"),
+     el("button",{class:"sm",onclick:function(){act({action:"update",code:c.code,patch:{revoked:!c.revoked}},c.revoked?"Restored":"Revoked")}},c.revoked?"Restore":"Revoke"),
+     el("button",{class:"sm danger",onclick:function(){if(confirm("Delete "+c.code+" permanently?"))act({action:"delete",code:c.code},"Deleted")}},"Delete"))));
+  });
+ }
+ function load(){return api({action:"list"}).then(render)}
+ function act(b,msg){api(b).then(function(){toast(msg);return load()}).catch(function(e){toast(e.message)})}
+ $("go").onclick=function(){K=$("key").value.trim();$("lm").textContent="Checking…";$("lm").className="msg";
+  load().then(function(){try{sessionStorage.setItem("ll_admin",K)}catch(e){}$("login").classList.add("hidden");$("panel").classList.remove("hidden");$("out").classList.remove("hidden")}).catch(function(e){K="";$("lm").textContent=e.message;$("lm").className="msg err"})};
+ $("key").addEventListener("keydown",function(e){if(e.key==="Enter")$("go").click()});
+ $("out").onclick=function(){try{sessionStorage.removeItem("ll_admin")}catch(e){}location.reload()};
+ $("create").onclick=function(){var exp=$("nExp").value;
+  api({action:"create",label:$("nLabel").value,limit:+$("nLimit").value||100,expiresAt:exp?new Date(exp+"T23:59:59").toISOString():null,note:$("nNote").value}).then(function(r){
+   $("cm").textContent="Created "+r.code.code;navigator.clipboard&&navigator.clipboard.writeText(invite(r.code.code)).then(function(){toast("Invite message copied")},function(){});$("nLabel").value="";$("nNote").value="";return load()}).catch(function(e){$("cm").textContent=e.message})};
+ try{var s=sessionStorage.getItem("ll_admin");if(s){$("key").value=s;$("go").click()}}catch(e){}
+})();
+</script></body></html>

@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png"><link rel="apple-touch-icon" href="/img/apple-touch-icon.png"><title>LazyLeads: find local clients and email them the right way</title>
+<meta name="description" content="LazyLeads finds local businesses across Canada that need what you sell, shows you how to reach them, and writes a designed email that follows CASL.">
+<link rel="stylesheet" href="/ds.css">
+<style>
+ header{padding:18px 0}.brand{font-weight:800;letter-spacing:-.02em;font-size:1.15rem}.brand b{color:var(--lime)}.brand{display:inline-flex;align-items:center;gap:10px}.mk{border-radius:50%;border:2px solid var(--lime)}
+ .dark{background:linear-gradient(90deg,#0E1A0C 0%,#0E1A0C 38%,rgba(14,26,12,0) 62%),url(/img/logo.jpg) right center/contain no-repeat,#1C2C19;min-height:640px}
+ .hero{padding:40px 0 72px;display:grid;gap:36px;align-items:center}@media(min-width:880px){.hero{grid-template-columns:1.1fr .9fr}}
+ .mock{background:#fff;color:var(--ink);border-radius:20px;padding:16px;box-shadow:0 24px 60px rgba(0,0,0,.45);transform:rotate(2deg);max-width:380px;justify-self:center;border-left:10px solid var(--hot)}
+ .mock .r{display:flex;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}.mock .r:last-child{border:0}
+ .mock .sc{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;font-weight:800;color:var(--navy)}
+ .mock small{color:var(--muted);display:block}
+ .mock .em{margin-top:8px;background:var(--navy);color:#fff;border-radius:12px;padding:10px 12px;font-size:.9rem}.mock .em b{color:var(--lime)}.hero p.lead{font-weight:700;font-size:1.2rem;max-width:34em;color:#FFF8E7}
+ .hero h1 em{font-style:normal;color:var(--lime)}
+ .steps{display:grid;gap:14px;margin:0;padding:0;list-style:none}
+ @media(min-width:760px){.steps{grid-template-columns:repeat(3,1fr)}}
+ .steps li{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:20px;box-shadow:var(--sh)}
+ .steps .n{display:inline-grid;place-items:center;width:2.4em;height:2.4em;border-radius:50%;color:var(--navy);font-weight:800;margin-bottom:.6em}
+ .steps li:nth-child(1){border-top:6px solid #B9F46A}.steps li:nth-child(2){border-top:6px solid #5FC21E}.steps li:nth-child(3){border-top:6px solid #1E7A34}
+ .steps li:nth-child(1) .n{background:#B9F46A}.steps li:nth-child(2) .n{background:#5FC21E}.steps li:nth-child(3) .n{background:#1E7A34;color:#fff}
+ section{padding:48px 0}
+ .casl{background:var(--navy2);color:#fff;font-weight:600;border-radius:var(--r);padding:26px}
+ .casl li{margin:.35em 0}.casl .fine{color:#FFF8E7;font-weight:600}.casl h2{color:var(--lime)}
+ .access{max-width:520px}
+ footer{padding:32px 0 48px;color:var(--muted);font-size:.85rem}
+ @media(max-width:879px){.dark{background:url(/img/logo.jpg) center 56px/min(100%,520px) auto no-repeat,#1C2C19;min-height:0}.hero{padding-top:calc(min(100vw,520px) - 30px);padding-bottom:44px;gap:0}.hero h1{font-size:2.3rem}}
+body{background:#F5E8CB}
+</style>
+</head>
+<body>
+<div class="dark">
+ <div class="wrap">
+  <header><span class="brand"><img class="mk" src="/img/mark.png" alt="" width="36" height="36"><span>Lazy<b>Leads</b></span></span></header>
+  <div class="hero">
+   <div><h1>Find local businesses that need <em>what you sell.</em></h1>
+   <p class="lead">Pick a city and a type of business. LazyLeads lists who's there, shows you the best ones to contact first, and writes a designed email in your name. Built for Canadian rules.</p>
+   <a class="btn lime" href="#access">Request access</a></div>
+  </div>
+ </div>
+</div>
+
+<main class="wrap">
+ <section>
+  <h2>Three steps. No spreadsheet.</h2>
+  <ol class="steps">
+   <li><span class="n">1</span><h3>Search</h3><p>Type a city and what kind of business you want. "Bakeries", "plumbers", "small business", it all works.</p></li>
+   <li><span class="n">2</span><h3>See who's worth it</h3><p>Every business gets a score and a plain-English reason: how to reach them, what they're missing, and whether now is a good time.</p></li>
+   <li><span class="n">3</span><h3>Send a designed email</h3><p>Your logo, your colours, your work. Copy it into Gmail, personalise one line, send.</p></li>
+  </ol>
+ </section>
+
+ <section>
+  <div class="casl">
+   <h2>Made to keep you out of trouble</h2>
+   <p>Canada's anti-spam law (CASL) is strict. LazyLeads is built around it:</p>
+   <ul>
+    <li>Only emails addresses a business has <b>published itself</b>. Never guessed.</li>
+    <li>Blocks anyone who says "no unsolicited messages", and anyone on your do-not-contact list.</li>
+    <li>Your name, business and mailing address in every email, plus a one-line opt-out.</li>
+    <li>Two emails per business at most, spaced out, with a daily pace warning.</li>
+    <li>A consent log you can export: where each address came from and when you sent.</li>
+   </ul>
+   <p class="fine">LazyLeads is a tool, not legal advice. You are responsible for what you send.</p>
+  </div>
+ </section>
+
+ <section id="access">
+  <div class="card access">
+   <h2>Request access</h2>
+   <p>Access is by invite while we're in early release. Tell us what you sell and we'll send you a code.</p>
+   <form name="access" method="POST" action="/thanks.html" data-netlify="true" netlify-honeypot="bot-field" id="f">
+    <input type="hidden" name="form-name" value="access">
+    <p class="sr"><label>Leave empty <input name="bot-field" tabindex="-1" autocomplete="off"></label></p>
+    <label>Your name <input name="name" required autocomplete="name"></label>
+    <label>Email <input name="email" type="email" required autocomplete="email"></label>
+    <label>What do you sell? <input name="offer" required placeholder="e.g. websites, photography, bookkeeping"></label>
+    <button class="primary" type="submit">Request an invite</button>
+    <p class="msg" id="m" role="status"></p>
+   </form>
+   <p class="fine">Already have a code? <a href="/app/">Open LazyLeads</a></p>
+  </div>
+ </section>
+</main>
+
+<footer class="wrap">
+ <p>LazyLeads is a product of The Lazy Creator Company, Guelph, Ontario. Business data is from OpenStreetMap contributors and each business's own public website. It may be incomplete or out of date. LazyLeads does not provide legal advice.</p>
+</footer>
+<script>
+ var f=document.getElementById("f"),m=document.getElementById("m");
+ f.addEventListener("submit",function(e){
+  e.preventDefault();
+  var b=new URLSearchParams(new FormData(f)).toString();
+  m.textContent="Sending…";m.className="msg";
+  fetch("/",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:b})
+   .then(function(r){if(!r.ok)throw 0;f.reset();m.textContent="Thanks. We'll email you an invite code.";})
+   .catch(function(){m.textContent="Couldn't send. Please try again.";m.className="msg err";});
+ });
+</script>
+</body>
+</html>
