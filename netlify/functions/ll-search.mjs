@@ -8,9 +8,10 @@ export default async (req) => {
   if (!auth.ok) return J({ error: auth.error }, auth.status);
   let b; try { b = await req.json(); } catch { return J({ error: "Bad request." }, 400); }
   if (b && b.action === "record") {
-    if (!(Number(b.found) >= 1)) return J({ counted: false, search: auth.search || null });
+    if (!(Number(b.found) >= 1)) return J({ counted: false, empty: true, search: auth.search || null });
     const search = await recordSearch(auth, String(b.fp || ""), new Date()).catch(() => auth.search || null);
-    return J({ counted: true, search });
+    const counted = !!(search && search.counted), info = search ? { used: search.used, limit: search.limit } : null;
+    return J({ counted, repeat: !!search && !counted, search: info });
   }
   if (!searchAllowed(auth)) return J({ error: "You've used your free searches.", upgrade: true, search: auth.search }, 402);
   return J({ ok: true, search: auth.search || null });

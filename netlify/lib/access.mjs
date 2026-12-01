@@ -90,7 +90,7 @@ export async function recordSearch(auth, fp, now = new Date()) {
   if (!same) r.searches = (r.searches || 0) + 1;
   r.lastSearchFp = String(fp || "").slice(0, 120); r.lastSearchAt = now.toISOString();
   await s.setJSON(auth.code, r);
-  return searchInfo(r);
+  return { ...searchInfo(r), counted: !same };
 }
 
 // ---------- billing (called by the Stripe webhook only)

@@ -110,14 +110,25 @@ async function searchGate() {
   } catch { /* server unreachable: don't block the user over it */ }
   return true;
 }
+// Tells the server one search finished and returns what the person should be told about their count.
+// "Same search" = same place and same query (radius changes don't matter); it's free for 10 minutes.
 async function recordSearch(found, fp) {
-  if (!S.session || isOwnerRole() || !found) return;
+  if (!S.session || isOwnerRole()) return "";
+  if (!found) return " Nothing found, so this search wasn't counted.";
+  let j = null;
   try {
     const r = await fetch("/api/ll-search", { method: "POST", headers: headers(), body: JSON.stringify({ action: "record", found, fp }) });
-    const j = await r.json().catch(() => ({})); if (j.search) S.session.search = j.search;
-  } catch { /* uncounted */ }
-  drawScansLeft(); renderList(); if (searchesLeft() === 0) showUpgrade("searches");
+    j = await r.json().catch(() => null); if (!r.ok) j = null;
+  } catch { j = null; }
+  if (j && j.search) S.session.search = j.search; else await refreshSession();
+  drawScansLeft(); renderList(); const sl = searchesLeft(); if (sl === 0) showUpgrade("searches");
+  if (sl == null) return "";
+  const left = `${sl} search${sl === 1 ? "" : "es"} left`;
+  if (!j) return ` ${left}.`;
+  return j.repeat ? ` Same search as a few minutes ago, so it's free. ${left}.` : ` This search counted. ${left}.`;
 }
+// Same place + same typed/picked query = the same search, however wide the radius.
+const searchFp = (place, plan, wide, province) => `${wide ? "w" + province : place.osmType + place.osmId}|${[...plan.cats].sort().join(",")}|${[...plan.terms].map((t) => t.toLowerCase()).sort().join(",")}|${plan.broad ? "b" : ""}`;
 async function checkSession(cred) {
   const r = await fetch("/api/ll-session", { method: "POST", headers: { "content-type": "application/json", ...(cred.kind === "key" ? { "x-ll-key": cred.value } : { "x-ll-code": cred.value }) }, body: "{}" });
   const j = await r.json().catch(() => ({}));
@@ -212,9 +223,9 @@ async function runSearch(placeIdx = 0) {
       } });
     } finally { clearInterval(timer); stopBtn.classList.add("hidden"); }
     const leads = apply(res.elements); save();
-    say(leads.length ? `${leads.length} businesses found${sc === "city" ? " in" : " around"} ${place.label}.${res.partial ? (byUser ? " You stopped the search, so this is what loaded." : wide ? ` Partial list: a whole ${province ? "province" : "country"} is too big for the free map servers to finish, so it stopped at the time limit. Add a city or pick a category to go deeper.` : ` It stopped at the ${limitSec(wide, sc)} second limit, so this is what loaded. Search again for more.`) : res.failed ? " Some map servers were slow, so search again for more." : ""}` : res.partial ? "The map servers were too slow this time. Wait a minute and search again." : "Nothing is mapped there for that search.");
+    const msg = (leads.length ? `${leads.length} businesses found${sc === "city" ? " in" : " around"} ${place.label}.${res.partial ? (byUser ? " You stopped the search, so this is what loaded." : wide ? ` Partial list: a whole ${province ? "province" : "country"} is too big for the free map servers to finish, so it stopped at the time limit. Add a city or pick a category to go deeper.` : ` It stopped at the ${limitSec(wide, sc)} second limit, so this is what loaded. Search again for more.`) : res.failed ? " Some map servers were slow, so search again for more." : ""}` : res.partial ? "The map servers were too slow this time. Wait a minute and search again." : "Nothing is mapped there for that search.");
     if (wide) $("nudge").classList.add("hidden"); else drawNudge(leads.length, plan, sc);
-    recordSearch(leads.length, `${place.osmType}${place.osmId}|${plan.label}`);
+    say(msg + (await recordSearch(leads.length, searchFp(place, plan, wide, province))));
     if (S.places.length > 1) {
       const box = $("placePick");
       box.replaceChildren(h("div", { class: "fine" }, "Not the right place? Try:"), h("div", { class: "place" }, S.places.slice(0, 6).map((p, i) => h("button", { type: "button", class: "chip" + (i === placeIdx ? " primary" : ""), onclick: () => { S.busy = false; runSearch(i); } }, p.label))));

@@ -25,8 +25,9 @@ test("free trial: 3 searches that find something, then blocked; repeats, empty a
   assert.equal((await (await post(sessionHandler, { "x-ll-code": c })).json()).search.limit, 3);
   assert.equal((await search(c, { action: "check" })).status, 200);
   await search(c, { action: "record", found: 0, fp: "a" });                       // empty = free
-  let r = await (await search(c, { action: "record", found: 12, fp: "a" })).json(); assert.equal(r.search.used, 1);
+  let r = await (await search(c, { action: "record", found: 12, fp: "a" })).json(); assert.equal(r.search.used, 1); assert.equal(r.counted, true); assert.equal(r.repeat, false);
   r = await (await search(c, { action: "record", found: 12, fp: "a" })).json(); assert.equal(r.search.used, 1);   // same search again = free
+  assert.equal(r.counted, false); assert.equal(r.repeat, true);
   await search(c, { action: "record", found: 4, fp: "b" }); r = await (await search(c, { action: "record", found: 4, fp: "c" })).json(); assert.equal(r.search.used, 3);
   const blocked = await search(c, { action: "check" }); assert.equal(blocked.status, 402); assert.equal((await blocked.json()).upgrade, true);
 });
