@@ -27,8 +27,16 @@ export function isOwner(key) {
 }
 export const ownerConfigured = () => env("LAZYLEADS_KEY").length >= 12;
 
+// Plans. tier "free" = the trial (3 searches ever); "starter"/"pro" = paid (unlimited searches, monthly scan cap).
+// Codes with no tier field are grandfathered ("legacy"): their own scan limit, unlimited searches.
+export const PLANS = { starter: { label: "Starter", scans: 50, priceCents: 1900, price: "$19/month" }, pro: { label: "Pro", scans: 300, priceCents: 4900, price: "$49/month" } };
+export const FREE_SEARCHES = 3, SEARCH_REPEAT_MS = 10 * 60 * 1000;
+export const tierOf = (r) => (r && PLANS[r.tier] ? r.tier : r && r.tier === "free" ? "free" : "legacy");
+const limitOf = (r) => (PLANS[tierOf(r)] ? PLANS[tierOf(r)].scans : r.limit);
+export const searchInfo = (r) => ({ used: r.searches || 0, limit: tierOf(r) === "free" ? FREE_SEARCHES : null });
+
 const view = (code, r, now = new Date()) => ({
-  code, label: r.label || "", limit: r.limit, used: r.month === monthKey(now) ? r.used : 0, month: monthKey(now),
+  code, label: r.label || "", tier: tierOf(r), searches: r.searches || 0, limit: limitOf(r), used: r.month === monthKey(now) ? r.used : 0, month: monthKey(now),
   revoked: !!r.revoked, expiresAt: r.expiresAt || null, createdAt: r.createdAt, lastUsed: r.lastUsed || null,
   totalUsed: (r.totalUsed || 0), note: r.note || "",
 });
@@ -56,7 +64,7 @@ export async function authorize(req, now = new Date()) {
   if (r.revoked) return { ok: false, status: 403, error: "This access code has been paused." };
   if (r.expiresAt && new Date(r.expiresAt) < now) return { ok: false, status: 403, error: "This access code has expired." };
   const v = view(code, r, now);
-  return { ok: true, role: "user", code, rec: r, quota: { used: v.used, limit: v.limit, month: v.month }, label: r.label || "" };
+  return { ok: true, role: "user", code, rec: r, quota: { used: v.used, limit: v.limit, month: v.month }, label: r.label || "", tier: tierOf(r), search: searchInfo(r) };
 }
 export const quotaLeft = (a) => (a.role === "owner" ? Infinity : Math.max(0, a.quota.limit - a.quota.used));
 
@@ -68,18 +76,54 @@ export async function recordUse(auth, n = 1, now = new Date()) {
   if (r.month !== mk) { r.month = mk; r.used = 0; }
   r.used += n; r.totalUsed = (r.totalUsed || 0) + n; r.lastUsed = now.toISOString();
   await s.setJSON(auth.code, r);
-  return { used: r.used, limit: r.limit, month: mk };
+  return { used: r.used, limit: limitOf(r), month: mk };
+}
+
+// ---------- searches (the free trial allows FREE_SEARCHES; paid and legacy codes are unlimited)
+export const searchAllowed = (auth) => auth.role !== "user" || auth.search.limit == null || auth.search.used < auth.search.limit;
+// Counts one search, unless it repeats the same search within 10 minutes (switching place, retrying).
+export async function recordSearch(auth, fp, now = new Date()) {
+  if (auth.role !== "user") return null;
+  const { s, r } = await readCode(auth.code);
+  if (!r) return null;
+  const same = fp && r.lastSearchFp === fp && r.lastSearchAt && now - new Date(r.lastSearchAt) < SEARCH_REPEAT_MS;
+  if (!same) r.searches = (r.searches || 0) + 1;
+  r.lastSearchFp = String(fp || "").slice(0, 120); r.lastSearchAt = now.toISOString();
+  await s.setJSON(auth.code, r);
+  return searchInfo(r);
+}
+
+// ---------- billing (called by the Stripe webhook only)
+export async function setTier(code, { tier, stripeCustomer, stripeSub }) {
+  code = normCode(code);
+  if (!CODE_RE.test(code) || !(tier === "free" || PLANS[tier])) return null;
+  const { s, r } = await readCode(code);
+  if (!r) return null;
+  r.tier = tier;
+  if (stripeCustomer) r.stripeCustomer = String(stripeCustomer).slice(0, 80);
+  if (stripeSub) r.stripeSub = String(stripeSub).slice(0, 80);
+  r.tierChangedAt = new Date().toISOString();
+  await s.setJSON(code, r);
+  return view(code, r);
+}
+export async function findCodeBySub(sub) {
+  if (!sub) return null;
+  const s = await store();
+  const { blobs } = await s.list();
+  for (const b of blobs || []) { const r = await s.get(b.key, { type: "json" }); if (r && r.stripeSub === sub) return b.key; }
+  return null;
 }
 
 // ---------- admin operations (caller must already be verified as owner)
 const clampLimit = (n) => Math.max(0, Math.min(5000, Math.round(Number(n) || 0)));
-export async function createCode({ label = "", limit = 100, expiresAt = null, note = "" } = {}, now = new Date()) {
+export async function createCode({ label = "", limit = 100, expiresAt = null, note = "", tier = "" } = {}, now = new Date()) {
   const s = await store();
   for (let i = 0; i < 8; i++) {
     const pick = () => Array.from({ length: 4 }, () => ALPHABET[crypto.randomInt(ALPHABET.length)]).join("");
     const code = `LL-${pick()}-${pick()}`;
     if (await s.get(code, { type: "json" })) continue;
     const rec = { label: String(label).slice(0, 60), limit: clampLimit(limit), used: 0, month: monthKey(now), totalUsed: 0, revoked: false, expiresAt: expiresAt || null, createdAt: now.toISOString(), note: String(note).slice(0, 200) };
+    if (tier === "free") rec.tier = "free";
     await s.setJSON(code, rec);
     return view(code, rec, now);
   }

@@ -73,7 +73,7 @@ export async function requestCode({ name, email, offer, bot }, { ip = "", appUrl
   const dk = "day:" + day, made = ((await s.get(dk, { type: "json" })) || { n: 0 }).n;
   if (made >= cap) return { status: 503, body: { error: "We're getting a lot of requests today. Yours was received and we'll email you." } };
   const limit = Math.max(1, Math.min(100, Math.round(Number(env("AUTO_CODE_LIMIT")) || 5)));
-  const c = await createCode({ label: oneLine(`${name} · ${email}`, 60), limit, note: "Auto-issued. Sells: " + offer }, now);
+  const c = await createCode({ label: oneLine(`${name} · ${email}`, 60), limit, tier: "free", note: "Auto-issued. Sells: " + offer }, now);
   try { await sendBrevo({ to: email, name, ...subjectFor(c.code) }); }
   catch { try { await deleteCode(c.code); } catch {} return { status: 502, body: { error: "Couldn't send the email just now. Please try again in a few minutes." } }; }
   await s.setJSON(ek, { code: c.code, sends: 1, firstAt: now.toISOString(), lastAt: now.toISOString() });

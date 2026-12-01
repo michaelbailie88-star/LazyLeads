@@ -6,6 +6,7 @@ import { buildEmail, gmailComposeUrl, callScript, hindsitedLink } from "../js/em
 import { OFFERS, SWATCHES, emptyProfile, ownerProfile, profileProblems, effective, offerById } from "../js/profile.js";
 import { assess, consentRecord, unsubscribeRecord, CONSENT_HEAD, consentRow, MAX_TOUCHES } from "../js/casl.js";
 import { csv } from "../js/util.js";
+import { SENDER } from "../js/config.js";
 
 const $ = (id) => document.getElementById(id);
 const STATUSES = ["New", "Emailed", "Called", "Replied", "Meeting", "Won", "Not interested", "Unsubscribed"];
@@ -62,9 +63,60 @@ const rescoreAll = () => { for (const id of Object.keys(S.leads)) rescore(id); }
 // ---------- access
 const headers = () => ({ "content-type": "application/json", ...(S.cred ? (S.cred.kind === "key" ? { "x-ll-key": S.cred.value } : { "x-ll-code": S.cred.value }) : {}) });
 const quotaLeft = () => (isOwnerRole() ? Infinity : S.session && S.session.quota ? Math.max(0, S.session.quota.limit - S.session.quota.used) : 0);
+const searchesLeft = () => { const q = S.session && S.session.search; return q && q.limit != null ? Math.max(0, q.limit - q.used) : null; };
 function drawScansLeft() {
   const p = $("scansLeft"); if (!S.session) { p.classList.add("hidden"); return; }
-  p.classList.remove("hidden"); p.textContent = isOwnerRole() ? "Owner" : `${quotaLeft()} scans left`;
+  const sl = searchesLeft();
+  p.classList.remove("hidden"); p.textContent = isOwnerRole() ? "Owner" : (sl != null ? `${sl} search${sl === 1 ? "" : "es"} · ` : "") + `${quotaLeft()} scans left`;
+}
+// ---------- plans: shown when a free user runs out of searches or scans
+const payUrl = (url, code) => url + (url.includes("?") ? "&" : "?") + "client_reference_id=" + encodeURIComponent(code);
+function showUpgrade(reason) {
+  const box = $("upgrade"); if (!S.session || isOwnerRole()) return;
+  const tier = S.session.tier, plans = Object.entries(S.session.plans || {}).filter(([k]) => tier === "free" || (tier === "starter" && k === "pro"));
+  if (tier === "pro" || (tier === "legacy")) { if (reason === "scans") toast("No scans left this month."); return; }
+  const code = S.cred && S.cred.kind === "code" ? S.cred.value : "";
+  const why = reason === "scans" ? (tier === "starter" ? "You've used this month's scans." : "You've used your free scans this month.") : `You've used your ${S.session.freeSearches || 3} free searches.`;
+  const cards = plans.map(([k, p]) => h("div", { class: "plan" + (k === "pro" ? " pro" : "") }, h("h3", {}, p.label), h("div", { class: "price" }, p.price, h("small", {}, " CAD")),
+    h("ul", {}, h("li", {}, "Unlimited searches"), h("li", {}, `${p.scans} site scans a month`), h("li", {}, "Scans tab, email composer and consent log")),
+    h("a", { class: "btn primary", href: payUrl(p.url, code) }, `Get ${p.label}`)));
+  box.className = "upgrade"; box.replaceChildren(h("h2", {}, why),
+    cards.length ? h("p", {}, "Pick a plan to keep going. Your saved businesses and scans stay exactly as they are.") : h("p", {}, "Paid plans open soon. Email ", link("mailto:" + SENDER.email, SENDER.email), " and we'll set you up."),
+    h("div", { class: "plans" }, cards));
+  box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+async function refreshSession() {
+  if (!S.cred) return null;
+  try { S.session = await checkSession(S.cred); drawScansLeft(); if (!$("results").classList.contains("hidden")) renderList(); if (S.session.tier !== "free") $("upgrade").className = "hidden"; } catch { /* keep the old session */ }
+  return S.session;
+}
+async function pollPaid() {
+  toast("Payment received. Upgrading your plan…");
+  for (let i = 0; i < 12; i++) {
+    const s = await refreshSession();
+    if (s && s.tier && s.tier !== "free") { toast(`You're on ${s.tier === "pro" ? "Pro" : "Starter"} now.`); history.replaceState(null, "", "/app/"); return; }
+    await new Promise((r) => setTimeout(r, 2500));
+  }
+  toast("Still processing. Refresh this page in a minute.");
+}
+// The search itself runs in the browser; the server only keeps count so the free trial can be enforced.
+async function searchGate() {
+  if (!S.session || isOwnerRole()) return true;
+  try {
+    const r = await fetch("/api/ll-search", { method: "POST", headers: headers(), body: JSON.stringify({ action: "check" }) });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 402) { if (j.search) S.session.search = j.search; drawScansLeft(); say("You've used your free searches. Pick a plan below to keep searching.", true); showUpgrade("searches"); return false; }
+    if (r.status === 401 || r.status === 403) { say(j.error || "Your access code isn't valid any more.", true); return false; }
+  } catch { /* server unreachable: don't block the user over it */ }
+  return true;
+}
+async function recordSearch(found, fp) {
+  if (!S.session || isOwnerRole() || !found) return;
+  try {
+    const r = await fetch("/api/ll-search", { method: "POST", headers: headers(), body: JSON.stringify({ action: "record", found, fp }) });
+    const j = await r.json().catch(() => ({})); if (j.search) S.session.search = j.search;
+  } catch { /* uncounted */ }
+  drawScansLeft(); renderList(); if (searchesLeft() === 0) showUpgrade("searches");
 }
 async function checkSession(cred) {
   const r = await fetch("/api/ll-session", { method: "POST", headers: { "content-type": "application/json", ...(cred.kind === "key" ? { "x-ll-key": cred.value } : { "x-ll-code": cred.value }) }, body: "{}" });
@@ -78,6 +130,7 @@ async function enter(cred) {
   $("gate").classList.add("hidden"); $("main").classList.remove("hidden"); drawScansLeft();
   if (!S.profile) { S.profile = isOwnerRole() ? ownerProfile() : emptyProfile(); store.set("profile", S.profile); if (!isOwnerRole()) openSettings(true); }
   rescoreAll(); if (S.ids.length) { $("results").classList.remove("hidden"); renderList(); }
+  if (new URLSearchParams(location.search).get("paid")) pollPaid();
 }
 
 // ---------- search form
@@ -96,6 +149,7 @@ async function runSearch(placeIdx = 0) {
   if (S.busy) return;
   const where = $("where").value.trim(), province = $("province").value;
   if (!where) { say("Type a city or town first.", true); return; }
+  if (!(await searchGate())) return;
   const plan = resolve({ text: $("keyword").value, catId: $("category").value });
   const sc = $("scope").value, scope = sc === "city" ? { mode: "area" } : { mode: "around", radiusKm: +sc };
   S.busy = true; $("btnSearch").disabled = true; $("placePick").classList.add("hidden"); $("nudge").classList.add("hidden");
@@ -116,6 +170,7 @@ async function runSearch(placeIdx = 0) {
     S.ids = fresh; save(); rescoreAll(); $("results").classList.remove("hidden"); renderList();
     say(leads.length ? `${leads.length} businesses found${sc === "city" ? " in" : " around"} ${place.label}.${res.failed ? " Some map servers were slow, so search again for more." : ""}` : "Nothing is mapped there for that search.");
     drawNudge(leads.length, plan, sc);
+    recordSearch(leads.length, `${place.osmType}${place.osmId}|${plan.label}`);
     if (S.places.length > 1) {
       const box = $("placePick");
       box.replaceChildren(h("div", { class: "fine" }, "Not the right place? Try:"), h("div", { class: "place" }, S.places.slice(0, 6).map((p, i) => h("button", { type: "button", class: "chip" + (i === placeIdx ? " primary" : ""), onclick: () => { S.busy = false; runSearch(i); } }, p.label))));
@@ -158,7 +213,7 @@ function drawViews() {
   const n = scanIds().length, scanned = Object.keys(S.enrich).filter((id) => S.leads[id]).length, left = S.session ? (isOwnerRole() ? "unlimited" : quotaLeft()) : 0;
   $("vBiz").setAttribute("aria-selected", S.view === "biz"); $("vScans").setAttribute("aria-selected", S.view === "scans");
   $("nBiz").textContent = S.ids.length; $("nScans").textContent = n;
-  $("scanStat").textContent = `${S.ids.length} found · ${scanned} scanned · ${left} scans left`;
+  const sl = searchesLeft(); $("scanStat").textContent = `${S.ids.length} found · ${scanned} scanned · ${left} scans left` + (sl != null ? ` · ${sl} search${sl === 1 ? "" : "es"} left` : "");
   $("list").classList.toggle("hidden", S.view !== "biz"); $("scanList").classList.toggle("hidden", S.view !== "scans"); $("fDetails").classList.toggle("hidden", S.view !== "biz");
 }
 const ago = (t) => { if (!t) return ""; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago"; };
@@ -210,14 +265,14 @@ function renderList() {
 async function enrichLead(id, force) {
   const l = S.leads[id]; if (!l || !l.website) return null;
   if (S.enrich[id] && !force) return S.enrich[id];
-  if (quotaLeft() <= 0) { S.scan[id] = { error: "No scans left this month." }; throw new Error("quota"); }
+  if (quotaLeft() <= 0) { S.scan[id] = { error: "No scans left this month." }; showUpgrade("scans"); throw new Error("quota"); }
   S.scan[id] = "loading"; if (S.open === id) drawSheet(); renderList();
   let r, j;
   try { r = await fetch("/api/ll-enrich", { method: "POST", headers: headers(), body: JSON.stringify({ url: l.website }) }); j = await r.json().catch(() => ({})); }
   catch { S.scan[id] = { error: "Couldn't reach the server. Check your connection." }; throw new Error("net"); }
   if (!r.ok) {
     const msg = r.status === 401 || r.status === 403 ? "Your code isn't valid any more. Open Settings to re-enter it." : r.status === 429 ? (j.error || "No scans left this month.") : r.status === 503 ? "The server isn't set up yet (missing key)." : (j.error || `Scan failed (${r.status}).`);
-    S.scan[id] = { error: msg }; if (r.status === 401 || r.status === 403) throw new Error("auth"); throw new Error(r.status === 429 ? "quota" : "fail");
+    S.scan[id] = { error: msg }; if (r.status === 401 || r.status === 403) throw new Error("auth"); if (r.status === 429) showUpgrade("scans"); throw new Error(r.status === 429 ? "quota" : "fail");
   }
   if (j.quota && S.session) { S.session.quota = j.quota; drawScansLeft(); }
   delete S.scan[id]; j.scannedAt = Date.now(); S.enrich[id] = j; save(); rescore(id); return j;
@@ -226,7 +281,7 @@ async function enrichVisible() {
   if (S.busy) return;
   let ids = visibleIds().filter((id) => S.leads[id].website && !S.enrich[id]);
   if (!ids.length) { toast("Nothing left to scan in this view."); return; }
-  const left = quotaLeft(); if (ids.length > left) { ids = ids.slice(0, left); if (!ids.length) { toast("No scans left this month."); return; } toast(`Scanning the top ${ids.length} (that's all your scans this month).`); }
+  const left = quotaLeft(); if (ids.length > left) { ids = ids.slice(0, left); if (!ids.length) { toast("No scans left this month."); showUpgrade("scans"); return; } toast(`Scanning the top ${ids.length} (that's all your scans this month).`); }
   S.queue = new Set(ids); S.view = "scans"; S.busy = true; S.stop = false; $("btnStop").classList.remove("hidden"); $("btnEnrichAll").disabled = true;
   const bar = $("progress"); bar.classList.remove("hidden"); let done = 0, i = 0, fatal = false;
   const worker = async () => {

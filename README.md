@@ -8,6 +8,7 @@ Public landing (`/`), user app (`/app/`), owner admin (`/admin/`). $0 to host on
 2. Site settings → Environment variables: `LAZYLEADS_KEY` = a long private phrase (12+ chars). Redeploy.
 3. Forms: the "Request access" form is detected automatically. Submissions land in Netlify → your site → Forms → access. To get them by email: Site configuration → Notifications → Form submission notifications → Add → Email → thelazycreatorco@gmail.com.
 4. Automatic codes: in Brevo, verify a sender address (Senders & IP), create an API key (SMTP & API → API keys), then in Netlify env vars set `BREVO_API_KEY` and `BREVO_SENDER_EMAIL` (the verified address). Optional: `BREVO_SENDER_NAME` (default LazyLeads), `AUTO_CODE_LIMIT` (scans per month per new code, default 5), `AUTO_CODES_PER_DAY` (cap on new codes per day, default 40). Redeploy. Without the two required vars nothing is auto-issued (you still get the form email and can make codes by hand).
+5. Paid plans (Stripe): free codes get 3 searches (counted on the server) and 5 scans a month. In Stripe create two recurring Payment Links in CAD: Starter $19/month (50 scans) and Pro $49/month (300 scans). On each link set metadata `tier` = `starter` / `pro`, and send customers back to `https://YOUR-SITE/app/?paid=1` after payment. Add a webhook endpoint `https://YOUR-SITE/api/ll-stripe` for the events `checkout.session.completed`, `customer.subscription.updated` and `customer.subscription.deleted`. In Netlify env vars set `STRIPE_WEBHOOK_SECRET` (the endpoint's `whsec_...`), `STRIPE_LINK_STARTER` and `STRIPE_LINK_PRO` (the two link URLs). Test mode first: pay with card 4242 4242 4242 4242. When a free user runs out, the app shows both plans; payment upgrades their code automatically, and cancelling puts it back on the free plan. Codes made by hand in Admin have no tier: unlimited searches and their own scan limit.
 5. Open `/admin/`, sign in with the owner key, see or revoke any code (auto-issued ones are labelled with the person's name and email), or create codes by hand and send them yourself.
 6. Your own use: open `/app/` and enter the owner key instead of a code (unlimited scans). Fill your mailing address in Settings (it's blank in `js/config.js` by design).
 
@@ -28,4 +29,4 @@ Published addresses only (never guessed) · map-listing-only emails need a user 
 - Data lives in each user's browser (localStorage); clearing browser data clears it. Not synced between devices.
 
 ## Dev
-`npm test` (61 tests). Static files in `public/`, functions in `netlify/functions`, shared logic in `public/js`.
+`npm test` (68 tests). Static files in `public/`, functions in `netlify/functions`, shared logic in `public/js`.
