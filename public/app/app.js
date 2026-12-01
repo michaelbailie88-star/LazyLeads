@@ -1,6 +1,6 @@
 import { CATEGORIES, CATEGORY_GROUPS, PROVINCES, categoryById, provinceName } from "../js/categories.js";
 import { resolve, related } from "../js/intent.js";
-import { geocode, overpass, buildQuery, parseElements, normName } from "../js/osm.js";
+import { geocode, overpassProgressive, buildQueries, parseElements, normName } from "../js/osm.js";
 import { scoreLead, markMultiLocation, hostOf, TIER_ORDER, siteFindings } from "../js/score.js";
 import { buildEmail, gmailComposeUrl, callScript, hindsitedLink } from "../js/email.js";
 import { OFFERS, SWATCHES, emptyProfile, ownerProfile, profileProblems, effective, offerById } from "../js/profile.js";
@@ -102,13 +102,18 @@ async function runSearch(placeIdx = 0) {
     say("Finding the place…");
     if (placeIdx === 0 || !S.places.length) S.places = await geocode(where, province);
     const place = S.places[placeIdx];
-    say(`Searching ${place.label} for ${plan.label.toLowerCase()}…`);
-    const els = await overpass(buildQuery({ place, plan, scope }));
+    const t0 = Date.now(); let found = 0;
+    const tick = () => say(`Searching ${place.label} for ${plan.label.toLowerCase()}… ${found} business${found === 1 ? "" : "es"} found so far · ${Math.round((Date.now() - t0) / 1000)}s`);
+    tick(); const timer = setInterval(tick, 500);
+    let res;
+    try { res = await overpassProgressive(buildQueries({ place, plan, scope }), { onProgress: (e) => { found = parseElements(e, { cats: plan.cats, place }).length; tick(); } }); }
+    finally { clearInterval(timer); }
+    const els = res.elements;
     const leads = markMultiLocation(parseElements(els, { cats: plan.cats, place }));
     const fresh = [];
     for (const l of leads) { const old = S.leads[l.id]; S.leads[l.id] = old ? { ...l, ...Object.fromEntries(Object.entries(old).filter(([, v]) => v)), multi: l.multi } : l; fresh.push(l.id); }
     S.ids = fresh; save(); rescoreAll(); $("results").classList.remove("hidden"); renderList();
-    say(leads.length ? `${leads.length} businesses found${sc === "city" ? " in" : " around"} ${place.label}.` : "Nothing is mapped there for that search.");
+    say(leads.length ? `${leads.length} businesses found${sc === "city" ? " in" : " around"} ${place.label}.${res.failed ? " Some map servers were slow, so search again for more." : ""}` : "Nothing is mapped there for that search.");
     drawNudge(leads.length, plan, sc);
     if (S.places.length > 1) {
       const box = $("placePick");

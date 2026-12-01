@@ -36,7 +36,18 @@ const NOISE_AMENITY = "parking|parking_space|parking_entrance|bench|waste_basket
 export const portableRe = (re) => String(re).replace(/\\\//g, "/").replace(/\\b(?=\w)/g, "(^|[^a-zA-Z])").replace(/\\b/g, "($|[^a-zA-Z])");
 
 // plan: output of intent.resolve(). scope: { mode: "area" | "around", radiusKm }.
-export function buildQuery({ place, plan, scope = {}, limit = 3000 }) {
+export function buildQuery(opts) {
+  const { lines, head, limit } = queryParts(opts);
+  return `[out:json][timeout:90];\n${head}(\n  ${lines.join("\n  ")}\n);\nout center tags ${limit};`;
+}
+// Same query, cut into small independent pieces so they can run side by side and report as they land.
+export function buildQueries(opts, perQuery = 3) {
+  const { lines, head, limit } = queryParts(opts);
+  const out = [];
+  for (let i = 0; i < lines.length; i += perQuery) out.push(`[out:json][timeout:40];\n${head}(\n  ${lines.slice(i, i + perQuery).join("\n  ")}\n);\nout center tags ${limit};`);
+  return out;
+}
+function queryParts({ place, plan, scope = {}, limit = 3000 }) {
   if (!plan) throw new Error("Nothing to search for.");
   const mode = scope.mode === "around" || !place.area ? "around" : "area";
   const radius = Math.round(Math.min(60, Math.max(2, scope.radiusKm || 12)) * 1000);
@@ -67,7 +78,7 @@ export function buildQuery({ place, plan, scope = {}, limit = 3000 }) {
   }
   if (!lines.length) throw new Error("Nothing to search for.");
   const head = mode === "area" ? `area(${place.area})->.a;\n` : "";
-  return `[out:json][timeout:90];\n${head}(\n  ${lines.join("\n  ")}\n);\nout center tags ${limit};`;
+  return { lines, head, limit };
 }
 
 const first = (v) => String(v || "").split(";")[0].trim();
@@ -156,4 +167,36 @@ export async function overpass(query, fetcher = fetch) {
     } catch (e) { lastErr = e; }
   }
   throw lastErr || new Error("Map search failed.");
+}
+
+// Runs the pieces in parallel (3 at a time), spreading them over the mirrors and falling back to the other
+// mirror when one fails. onProgress(elements) fires each time a piece lands. Returns { elements, failed }.
+export async function overpassProgressive(queries, { onProgress, fetcher = fetch, concurrency = 3, endpoints = OVERPASS, timeoutMs = 45000 } = {}) {
+  const seen = new Map(); let failed = 0, lastErr, next = 0;
+  const one = async (q, i) => {
+    for (let k = 0; k < endpoints.length; k++) {
+      const ep = endpoints[(i + k) % endpoints.length];
+      const ctl = typeof AbortController === "function" ? new AbortController() : null;
+      const timer = ctl ? setTimeout(() => ctl.abort(), timeoutMs) : null;
+      try {
+        const r = await fetcher(ep, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "data=" + encodeURIComponent(q), signal: ctl && ctl.signal });
+        if (!r.ok) { lastErr = new Error("Map server busy (" + r.status + ")"); continue; }
+        const j = await r.json();
+        if (j && j.remark && /error|timeout|out of memory/i.test(j.remark) && !(j.elements || []).length) { lastErr = new Error("That area is too big for one search. Try a city, or add a smaller place."); continue; }
+        return j.elements || [];
+      } catch (e) { lastErr = e; } finally { if (timer) clearTimeout(timer); }
+    }
+    return null;
+  };
+  const worker = async () => {
+    while (next < queries.length) {
+      const i = next++, els = await one(queries[i], i);
+      if (!els) { failed++; continue; }
+      for (const el of els) seen.set(el.type + el.id, el);
+      if (onProgress) onProgress([...seen.values()]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, queries.length) }, worker));
+  if (failed === queries.length) throw lastErr || new Error("Map search failed.");
+  return { elements: [...seen.values()], failed };
 }

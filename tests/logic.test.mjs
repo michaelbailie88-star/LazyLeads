@@ -192,3 +192,23 @@ test("general offers score on fit, not website flaws", () => {
   const b = scoreLead(l, null, { now: DEC });
   assert.notEqual(b.trackLabel, "Local business");
 });
+test("progressive search: pieces cover the full query, run in parallel, report progress, survive a failed mirror", async () => {
+  const { buildQueries, overpassProgressive } = await import("../public/js/osm.js");
+  const place = { area: 3600000005, lat: 43.5, lon: -80.2 }, plan = resolve({ text: "plumber" });
+  const whole = buildQuery({ place, plan }), parts = buildQueries({ place, plan });
+  const body = (q) => q.split("(\n")[1].split("\n);")[0].split("\n").map((l) => l.trim()).filter(Boolean);
+  assert.ok(parts.length > 1);
+  assert.deepEqual(parts.flatMap(body), body(whole));
+  assert.ok(parts.every((q) => q.includes("area(3600000005)->.a;") && q.includes("[timeout:40]")));
+  let n = 0; const seen = [];
+  const fetcher = async (ep, o) => {
+    const i = n++;
+    if (ep.includes("overpass-api") && i % 2 === 0) return { ok: false, status: 429 };
+    return { ok: true, json: async () => ({ elements: [{ type: "node", id: i % 3, tags: { name: "A" } }] }) };
+  };
+  const r = await overpassProgressive(["a", "b", "c", "d"], { fetcher, onProgress: (e) => seen.push(e.length) });
+  assert.equal(r.failed, 0); assert.ok(seen.length === 4 && r.elements.length <= 3);
+  await assert.rejects(overpassProgressive(["a", "b"], { fetcher: async () => ({ ok: false, status: 500 }) }));
+  const half = await overpassProgressive(["a", "b"], { fetcher: async (ep, o) => (o.body.endsWith("a") ? { ok: false, status: 500 } : { ok: true, json: async () => ({ elements: [{ type: "node", id: 9, tags: { name: "Z" } }] }) }) });
+  assert.equal(half.failed, 1); assert.equal(half.elements.length, 1);
+});
