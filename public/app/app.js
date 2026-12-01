@@ -1,6 +1,6 @@
 import { CATEGORIES, CATEGORY_GROUPS, PROVINCES, categoryById, provinceName } from "../js/categories.js";
 import { resolve, related } from "../js/intent.js";
-import { geocode, overpassProgressive, buildQueries, parseElements, normName } from "../js/osm.js";
+import { geocode, overpassTiled, parseElements, normName } from "../js/osm.js";
 import { scoreLead, markMultiLocation, hostOf, TIER_ORDER, siteFindings } from "../js/score.js";
 import { buildEmail, gmailComposeUrl, callScript, hindsitedLink } from "../js/email.js";
 import { OFFERS, SWATCHES, emptyProfile, ownerProfile, profileProblems, effective, offerById } from "../js/profile.js";
@@ -162,35 +162,58 @@ function initForm() {
   const fs = $("fStatus"); STATUSES.forEach((s) => fs.append(h("option", { value: s }, s)));
   const ex = () => { const p = resolve({ text: $("keyword").value, catId: $("category").value }); $("explain").textContent = "Searching: " + p.label; };
   $("keyword").addEventListener("input", ex); $("category").addEventListener("change", ex); ex();
+  $("where").addEventListener("input", drawWideNote); $("province").addEventListener("change", drawWideNote); drawWideNote();
   $("vBiz").addEventListener("click", () => { S.view = "biz"; renderList(); }); $("vScans").addEventListener("click", () => { S.view = "scans"; renderList(); });
   $("searchForm").addEventListener("submit", (e) => { e.preventDefault(); runSearch(0); });
   for (const id of ["fTier", "fStatus", "fEmail", "fHide"]) $(id).addEventListener("change", renderList);
 }
+// Every search stops by itself: a city or 10 km around takes up to 45 s, 25 or 50 km up to 75 s, a province or Canada up to 90 s.
+const limitSec = (wide, sc) => (wide ? 90 : sc === "city" || +sc <= 10 ? 45 : 75);
+function drawWideNote() {
+  const n = $("wideNote"), wide = !$("where").value.trim(), pv = $("province").value;
+  if (!wide) { n.classList.add("hidden"); return; }
+  n.textContent = `No city typed, so this searches ${pv ? provinceName(pv) : "all of Canada"}. The free map servers can't finish a whole ${pv ? "province" : "country"}: you'll get a partial list, and the search stops by itself after ${limitSec(true)} seconds. Add a city or pick a category for a fuller list.`;
+  n.classList.remove("hidden");
+}
+// No city typed: search the chosen province, or all of Canada. Every field is optional.
+const CANADA = { label: "all of Canada", osmType: "relation", osmId: 1428125, area: 3601428125, lat: 56.1, lon: -106.3, bbox: [41.6, 83.2, -141.1, -52.6], province: "" };
+async function widePlace(province) {
+  if (!province) return CANADA;
+  const found = (await geocode(provinceName(province), "")).find((p) => p.area) || null;
+  if (!found) throw new Error("Couldn't load that province's map outline. Try again, or type a city.");
+  return { ...found, label: provinceName(province) };
+}
 async function runSearch(placeIdx = 0) {
   if (S.busy) return;
-  const where = $("where").value.trim(), province = $("province").value;
-  if (!where) { say("Type a city or town first.", true); return; }
+  const where = $("where").value.trim(), province = $("province").value, wide = !where;
   if (!(await searchGate())) return;
   const plan = resolve({ text: $("keyword").value, catId: $("category").value });
-  const sc = $("scope").value, scope = sc === "city" ? { mode: "area" } : { mode: "around", radiusKm: +sc };
+  const sc = wide ? "city" : $("scope").value, scope = sc === "city" ? { mode: "area" } : { mode: "around", radiusKm: +sc };
   S.busy = true; $("btnSearch").disabled = true; $("placePick").classList.add("hidden"); $("nudge").classList.add("hidden");
   try {
     say("Finding the place…");
-    if (placeIdx === 0 || !S.places.length) S.places = await geocode(where, province);
+    if (wide) S.places = [await widePlace(province)];
+    else if (placeIdx === 0 || !S.places.length) S.places = await geocode(where, province);
     const place = S.places[placeIdx];
     const t0 = Date.now(); let found = 0;
-    const tick = () => say(`Searching ${place.label} for ${plan.label.toLowerCase()}… ${found} business${found === 1 ? "" : "es"} found so far · ${Math.round((Date.now() - t0) / 1000)}s`);
+    const tick = () => say(`Searching ${place.label} for ${plan.label.toLowerCase()}… ${found} business${found === 1 ? "" : "es"} found so far · ${Math.round((Date.now() - t0) / 1000)}s of ${limitSec(wide, sc)}s max`);
     tick(); const timer = setInterval(tick, 500);
-    let res;
-    try { res = await overpassProgressive(buildQueries({ place, plan, scope }), { onProgress: (e) => { found = parseElements(e, { cats: plan.cats, place }).length; tick(); } }); }
-    finally { clearInterval(timer); }
-    const els = res.elements;
-    const leads = markMultiLocation(parseElements(els, { cats: plan.cats, place }));
-    const fresh = [];
-    for (const l of leads) { const old = S.leads[l.id]; S.leads[l.id] = old ? { ...l, ...Object.fromEntries(Object.entries(old).filter(([, v]) => v)), multi: l.multi } : l; fresh.push(l.id); }
-    S.ids = fresh; save(); rescoreAll(); $("results").classList.remove("hidden"); renderList();
-    say(leads.length ? `${leads.length} businesses found${sc === "city" ? " in" : " around"} ${place.label}.${res.failed ? " Some map servers were slow, so search again for more." : ""}` : "Nothing is mapped there for that search.");
-    drawNudge(leads.length, plan, sc);
+    const apply = (els) => {
+      const ls = markMultiLocation(parseElements(els, { cats: plan.cats, place })), fresh = [];
+      for (const l of ls) { const old = S.leads[l.id]; S.leads[l.id] = old ? { ...l, ...Object.fromEntries(Object.entries(old).filter(([, v]) => v)), multi: l.multi } : l; fresh.push(l.id); }
+      S.ids = fresh; rescoreAll(); $("results").classList.remove("hidden"); renderList(); return ls;
+    };
+    const stopCtl = new AbortController(), stopBtn = $("btnShow"); stopBtn.classList.remove("hidden"); let byUser = false; stopBtn.onclick = () => { byUser = true; stopCtl.abort(); };
+    let res, lastDraw = 0;
+    try {
+      res = await overpassTiled({ place, plan, scope }, { signal: stopCtl.signal, deadlineMs: limitSec(wide, sc) * 1000, ...(wide ? { cellKm: 1e6, maxDepth: 9 } : {}), onProgress: (e) => {
+        found = parseElements(e, { cats: plan.cats, place }).length; tick();
+        if (Date.now() - lastDraw > 1200) { lastDraw = Date.now(); apply(e); } // show businesses as they land
+      } });
+    } finally { clearInterval(timer); stopBtn.classList.add("hidden"); }
+    const leads = apply(res.elements); save();
+    say(leads.length ? `${leads.length} businesses found${sc === "city" ? " in" : " around"} ${place.label}.${res.partial ? (byUser ? " You stopped the search, so this is what loaded." : wide ? ` Partial list: a whole ${province ? "province" : "country"} is too big for the free map servers to finish, so it stopped at the time limit. Add a city or pick a category to go deeper.` : ` It stopped at the ${limitSec(wide, sc)} second limit, so this is what loaded. Search again for more.`) : res.failed ? " Some map servers were slow, so search again for more." : ""}` : res.partial ? "The map servers were too slow this time. Wait a minute and search again." : "Nothing is mapped there for that search.");
+    if (wide) $("nudge").classList.add("hidden"); else drawNudge(leads.length, plan, sc);
     recordSearch(leads.length, `${place.osmType}${place.osmId}|${plan.label}`);
     if (S.places.length > 1) {
       const box = $("placePick");

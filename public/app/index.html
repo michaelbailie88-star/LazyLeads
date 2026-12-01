@@ -21,7 +21,7 @@
 <main id="main" class="wrap hidden">
  <form id="searchForm" class="card search" novalidate>
   <div class="row two">
-   <label>Where <input id="where" placeholder="City or town, e.g. Guelph" autocomplete="off" required></label>
+   <label>Where <input id="where" placeholder="City or town (optional)" autocomplete="off"></label>
    <label>Province <select id="province"></select></label>
   </div>
   <div class="row two">
@@ -30,9 +30,10 @@
   </div>
   <div class="row two">
    <label>How far <select id="scope"><option value="city">This city or town only</option><option value="10">City + 10 km around</option><option value="25">City + 25 km around</option><option value="50">City + 50 km around</option></select></label>
-   <div class="goes"><button class="primary" id="btnSearch" type="submit">Find businesses</button></div>
+   <div class="goes"><button class="primary" id="btnSearch" type="submit">Find businesses</button><button id="btnShow" type="button" class="hidden">Show what I have</button></div>
   </div>
   <p class="explain" id="explain" aria-live="polite"></p>
+  <p class="fine hidden" id="wideNote" role="note"></p>
   <p class="msg" id="msg" role="status"></p>
   <div id="placePick" class="hidden"></div>
   <div id="nudge" class="hidden"></div>

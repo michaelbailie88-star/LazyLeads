@@ -21,6 +21,7 @@ export function pickPlaces(results, province) {
   const rank = (r) => (r.osm_type === "relation" ? 2 : 0) + (/^(boundary|place)$/.test(r.category || r.class || "") ? 1 : 0);
   return ok.map((r, i) => ({ r, i })).sort((a, b) => rank(b.r) - rank(a.r) || a.i - b.i).map((x) => ({
     label: String(r_label(x.r)), osmType: x.r.osm_type, osmId: x.r.osm_id, lat: +x.r.lat, lon: +x.r.lon, province: provinceCode((x.r.address && x.r.address.state) || ""), city: (x.r.address && (x.r.address.city || x.r.address.town || x.r.address.village || x.r.address.municipality || x.r.address.county)) || x.r.name || "",
+    bbox: Array.isArray(x.r.boundingbox) && x.r.boundingbox.length === 4 ? x.r.boundingbox.map(Number) : null, // [south, north, west, east]
     area: x.r.osm_type === "relation" && /^(boundary|place)$/.test(x.r.category || x.r.class || "") ? 3600000000 + Number(x.r.osm_id) : null,
   }));
 }
@@ -41,17 +42,17 @@ export function buildQuery(opts) {
   return `[out:json][timeout:90];\n${head}(\n  ${lines.join("\n  ")}\n);\nout center tags ${limit};`;
 }
 // Same query, cut into small independent pieces so they can run side by side and report as they land.
-export function buildQueries(opts, perQuery = 3) {
+export function buildQueries(opts, perQuery = 1) {
   const { lines, head, limit } = queryParts(opts);
   const out = [];
-  for (let i = 0; i < lines.length; i += perQuery) out.push(`[out:json][timeout:40];\n${head}(\n  ${lines.slice(i, i + perQuery).join("\n  ")}\n);\nout center tags ${limit};`);
+  for (let i = 0; i < lines.length; i += perQuery) out.push(`[out:json][timeout:25];\n${head}(\n  ${lines.slice(i, i + perQuery).join("\n  ")}\n);\nout center tags ${limit};`);
   return out;
 }
-function queryParts({ place, plan, scope = {}, limit = 3000 }) {
+function queryParts({ place, plan, scope = {}, limit = 3000, S: opts_S }) {
   if (!plan) throw new Error("Nothing to search for.");
   const mode = scope.mode === "around" || !place.area ? "around" : "area";
   const radius = Math.round(Math.min(60, Math.max(2, scope.radiusKm || 12)) * 1000);
-  const S = mode === "area" ? "(area.a)" : `(around:${radius},${place.lat.toFixed(5)},${place.lon.toFixed(5)})`;
+  const S = opts_S || (mode === "area" ? "(area.a)" : `(around:${radius},${place.lat.toFixed(5)},${place.lon.toFixed(5)})`);
   const cats = (plan.cats || []).map(categoryById).filter(Boolean);
   const lines = [];
   // tags, grouped by key so a 20-category group search stays one short clause per key
@@ -169,34 +170,107 @@ export async function overpass(query, fetcher = fetch) {
   throw lastErr || new Error("Map search failed.");
 }
 
-// Runs the pieces in parallel (3 at a time), spreading them over the mirrors and falling back to the other
-// mirror when one fails. onProgress(elements) fires each time a piece lands. Returns { elements, failed }.
-export async function overpassProgressive(queries, { onProgress, fetcher = fetch, concurrency = 3, endpoints = OVERPASS, timeoutMs = 45000 } = {}) {
-  const seen = new Map(); let failed = 0, lastErr, next = 0;
-  const one = async (q, i) => {
-    for (let k = 0; k < endpoints.length; k++) {
-      const ep = endpoints[(i + k) % endpoints.length];
-      const ctl = typeof AbortController === "function" ? new AbortController() : null;
-      const timer = ctl ? setTimeout(() => ctl.abort(), timeoutMs) : null;
-      try {
-        const r = await fetcher(ep, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "data=" + encodeURIComponent(q), signal: ctl && ctl.signal });
-        if (!r.ok) { lastErr = new Error("Map server busy (" + r.status + ")"); continue; }
-        const j = await r.json();
-        if (j && j.remark && /error|timeout|out of memory/i.test(j.remark) && !(j.elements || []).length) { lastErr = new Error("That area is too big for one search. Try a city, or add a smaller place."); continue; }
-        return j.elements || [];
-      } catch (e) { lastErr = e; } finally { if (timer) clearTimeout(timer); }
-    }
-    return null;
-  };
+// One request to the map servers. Goes to one mirror and, if that is slow (hedgeMs) or fails, is also sent to the next
+// mirror straight away; first answer wins. Resolves { els }, { fail, big } (big = the server timed out, so the piece is
+// too heavy), or null when stopped. `live` collects the pending resolvers so a stop can release them.
+function makePiece({ fetcher, endpoints, attemptMs, hedgeMs, live }) {
+  const busy = new Error("The map servers are busy right now. Wait a minute and search again.");
+  return (q, i) => new Promise((resolve) => {
+    let done = false, started = 0, pending = 0, hedge, big = false, err = busy; const ctls = [];
+    const finish = (v) => { if (done) return; done = true; live.delete(finish); clearTimeout(hedge); for (const c of ctls) { try { c.abort(); } catch { /* already finished */ } } resolve(v); };
+    live.add(finish);
+    const launch = () => {
+      if (done || started >= endpoints.length) return;
+      const ep = endpoints[(i + started++) % endpoints.length]; pending++;
+      const ctl = typeof AbortController === "function" ? new AbortController() : null; if (ctl) ctls.push(ctl);
+      const timer = ctl ? setTimeout(() => ctl.abort(), attemptMs) : null;
+      Promise.resolve().then(() => fetcher(ep, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "data=" + encodeURIComponent(q), signal: ctl && ctl.signal }))
+        .then((r) => { if (!r.ok) { if (r.status === 504) big = true; throw new Error("Map server busy (" + r.status + ")"); } return r.json(); })
+        .then((j) => {
+          if (j && j.remark && /error|timeout|out of memory/i.test(j.remark) && !(j.elements || []).length) { big = true; throw new Error("That area is too big for one search."); }
+          finish({ els: j.elements || [] });
+        })
+        .catch((e) => { if (e && e.name === "AbortError") big = true; else err = e; pending--; if (done) return; if (started < endpoints.length) launch(); else if (pending === 0) finish({ fail: true, big, err }); })
+        .finally(() => { if (timer) clearTimeout(timer); });
+    };
+    launch(); if (!done && endpoints.length > 1) hedge = setTimeout(launch, hedgeMs);
+  });
+}
+const busyErr = () => new Error("The map servers are busy right now. Wait a minute and search again.");
+
+// Runs fixed pieces in parallel. After deadlineMs (or when `signal` aborts) it stops and returns what has landed with
+// partial:true. onProgress(elements) fires each time a piece lands. Returns { elements, failed, partial }.
+export async function overpassProgressive(queries, { onProgress, fetcher = fetch, concurrency = 4, endpoints = OVERPASS, attemptMs = 20000, hedgeMs = 5000, deadlineMs = 40000, signal } = {}) {
+  const seen = new Map(); let failed = 0, next = 0, stopped = false, lastErr;
+  const live = new Set(), one = makePiece({ fetcher, endpoints, attemptMs, hedgeMs, live });
+  const stop = () => { if (stopped) return; stopped = true; for (const f of [...live]) f(null); };
+  const deadline = setTimeout(stop, deadlineMs);
+  if (signal) { if (signal.aborted) stop(); else signal.addEventListener("abort", stop, { once: true }); }
   const worker = async () => {
-    while (next < queries.length) {
-      const i = next++, els = await one(queries[i], i);
-      if (!els) { failed++; continue; }
-      for (const el of els) seen.set(el.type + el.id, el);
+    while (!stopped && next < queries.length) {
+      const i = next++, r = await one(queries[i], i);
+      if (!r) continue;
+      if (r.fail) { failed++; lastErr = r.err; continue; }
+      for (const el of r.els) seen.set(el.type + el.id, el);
       if (onProgress) onProgress([...seen.values()]);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(concurrency, queries.length) }, worker));
-  if (failed === queries.length) throw lastErr || new Error("Map search failed.");
-  return { elements: [...seen.values()], failed };
+  try { await Promise.all(Array.from({ length: Math.min(concurrency, queries.length) }, worker)); }
+  finally { clearTimeout(deadline); if (signal) signal.removeEventListener("abort", stop); }
+  if (!seen.size && failed >= queries.length) throw lastErr || busyErr();
+  return { elements: [...seen.values()], failed, partial: stopped };
+}
+
+// ---- map tiles: big searches are cut into squares so every request is light. A square the server can't finish
+// (timeout, or it hits the result cap) is split in four and tried again, so dense city centres get small tiles and
+// empty countryside stays one fast request.
+const KM_LAT = 1 / 110.574, kmLon = (lat) => 1 / (111.32 * Math.cos((lat * Math.PI) / 180));
+const dist = (la1, lo1, la2, lo2) => { const r = Math.PI / 180, a = Math.sin(((la2 - la1) * r) / 2) ** 2 + Math.cos(la1 * r) * Math.cos(la2 * r) * Math.sin(((lo2 - lo1) * r) / 2) ** 2; return 12742 * Math.asin(Math.sqrt(a)); };
+// bbox = [south, west, north, east]
+export function gridTiles(box, cellKm = 14) {
+  const [s, w, n, e] = box, midLat = (s + n) / 2, hKm = (n - s) / KM_LAT, wKm = (e - w) / kmLon(midLat);
+  const rows = Math.max(1, Math.ceil(hKm / cellKm)), cols = Math.max(1, Math.ceil(wKm / cellKm)), out = [];
+  for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) out.push([s + ((n - s) * i) / rows, w + ((e - w) * j) / cols, s + ((n - s) * (i + 1)) / rows, w + ((e - w) * (j + 1)) / cols]);
+  return out;
+}
+export function splitTile([s, w, n, e]) { const m = (s + n) / 2, c = (w + e) / 2; return [[s, w, m, c], [s, c, m, e], [m, w, n, c], [m, c, n, e]]; }
+export function searchBox({ place, scope = {} }) {
+  if (scope.mode === "around" || !place.area || !place.bbox) {
+    const R = Math.min(60, Math.max(2, scope.radiusKm || 12));
+    return [place.lat - R * KM_LAT, place.lon - R * kmLon(place.lat), place.lat + R * KM_LAT, place.lon + R * kmLon(place.lat)];
+  }
+  const [s, n, w, e] = place.bbox; return [s, w, n, e];
+}
+export async function overpassTiled({ place, plan, scope = {}, limit = 3000 }, { onProgress, fetcher = fetch, concurrency = 5, endpoints = OVERPASS, attemptMs = 18000, hedgeMs = 5000, deadlineMs = 75000, signal, cellKm = 14, maxDepth = 4 } = {}) {
+  const mode = scope.mode === "around" || !place.area ? "around" : "area";
+  const R = Math.min(60, Math.max(2, scope.radiusKm || 12)), keep = (el) => { if (mode !== "around") return true; const la = el.lat ?? (el.center && el.center.lat), lo = el.lon ?? (el.center && el.center.lon); return la == null || lo == null || dist(place.lat, place.lon, la, lo) <= R * 1.02; };
+  const head = mode === "area" ? `area(${place.area})->.a;\n` : "", areaF = mode === "area" ? "(area.a)" : "";
+  const make = (b) => { const { lines } = queryParts({ place, plan, scope, limit, S: `${areaF}(${b.map((x) => x.toFixed(5)).join(",")})` }); return `[out:json][timeout:15];\n${head}(\n  ${lines.join("\n  ")}\n);\nout center tags ${limit};`; };
+  const full = searchBox({ place, scope });
+  const queue = (mode === "around" && R <= cellKm / 2 ? [full] : gridTiles(full, cellKm)).filter((b) => mode !== "around" || dist(place.lat, place.lon, Math.min(Math.max(place.lat, b[0]), b[2]), Math.min(Math.max(place.lon, b[1]), b[3])) <= R).map((b) => ({ b, d: 0 }));
+  const seen = new Map(); let failed = 0, ok = 0, idx = 0, active = 0, stopped = false, lastErr;
+  const live = new Set(), one = makePiece({ fetcher, endpoints, attemptMs, hedgeMs, live });
+  const stop = () => { if (stopped) return; stopped = true; for (const f of [...live]) f(null); };
+  const deadline = setTimeout(stop, deadlineMs);
+  if (signal) { if (signal.aborted) stop(); else signal.addEventListener("abort", stop, { once: true }); }
+  const split = (job) => { for (const b of splitTile(job.b)) queue.push({ b, d: job.d + 1 }); };
+  const worker = async () => {
+    while (!stopped) {
+      const job = queue.shift();
+      if (!job) { if (active === 0) break; await new Promise((r) => setTimeout(r, 15)); continue; }
+      active++;
+      try {
+        const r = await one(make(job.b), idx++);
+        if (!r) continue;
+        if (r.fail) { if (r.big && job.d < maxDepth) split(job); else { failed++; lastErr = r.err; } continue; }
+        ok++; for (const el of r.els) if (keep(el)) seen.set(el.type + el.id, el);
+        if (r.els.length >= limit && job.d < maxDepth) split(job);
+        if (onProgress) onProgress([...seen.values()]);
+      } finally { active--; }
+    }
+  };
+  try { await Promise.all(Array.from({ length: concurrency }, worker)); }
+  finally { clearTimeout(deadline); if (signal) signal.removeEventListener("abort", stop); }
+  if (!ok && !stopped) throw lastErr || busyErr();
+  return { elements: [...seen.values()], failed, partial: stopped || queue.length > 0 };
 }

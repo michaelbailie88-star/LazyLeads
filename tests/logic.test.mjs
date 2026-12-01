@@ -199,7 +199,7 @@ test("progressive search: pieces cover the full query, run in parallel, report p
   const body = (q) => q.split("(\n")[1].split("\n);")[0].split("\n").map((l) => l.trim()).filter(Boolean);
   assert.ok(parts.length > 1);
   assert.deepEqual(parts.flatMap(body), body(whole));
-  assert.ok(parts.every((q) => q.includes("area(3600000005)->.a;") && q.includes("[timeout:40]")));
+  assert.ok(parts.every((q) => q.includes("area(3600000005)->.a;") && q.includes("[timeout:25]")));
   let n = 0; const seen = [];
   const fetcher = async (ep, o) => {
     const i = n++;
@@ -211,4 +211,44 @@ test("progressive search: pieces cover the full query, run in parallel, report p
   await assert.rejects(overpassProgressive(["a", "b"], { fetcher: async () => ({ ok: false, status: 500 }) }));
   const half = await overpassProgressive(["a", "b"], { fetcher: async (ep, o) => (o.body.endsWith("a") ? { ok: false, status: 500 } : { ok: true, json: async () => ({ elements: [{ type: "node", id: 9, tags: { name: "Z" } }] }) }) });
   assert.equal(half.failed, 1); assert.equal(half.elements.length, 1);
+  // a hung first mirror is hedged to the second one; a total stall ends at the deadline with what landed; Stop works
+  const hung = (ep, o) => new Promise((res, rej) => { if (ep.includes("overpass-api")) { o.signal.addEventListener("abort", () => rej(Object.assign(new Error("signal is aborted without reason"), { name: "AbortError" }))); return; } res({ ok: true, json: async () => ({ elements: [{ type: "node", id: 1, tags: { name: "Q" } }] }) }); });
+  const t0 = Date.now(), h = await overpassProgressive(["a"], { fetcher: hung, hedgeMs: 30, attemptMs: 5000, deadlineMs: 4000 });
+  assert.equal(h.elements.length, 1); assert.ok(Date.now() - t0 < 1500);
+  const stall = (ep, o) => new Promise((res, rej) => o.signal.addEventListener("abort", () => rej(Object.assign(new Error("signal is aborted without reason"), { name: "AbortError" }))));
+  const t1 = Date.now(), d = await overpassProgressive(["a", "b"], { fetcher: stall, attemptMs: 9000, hedgeMs: 20, deadlineMs: 150 }).catch((e) => e);
+  assert.ok(Date.now() - t1 < 1500); assert.ok(d.partial === true || /busy/.test(d.message));
+  const ac = new AbortController(); setTimeout(() => ac.abort(), 60);
+  const sp = await overpassProgressive(["a", "b", "c"], { fetcher: stall, attemptMs: 9000, hedgeMs: 20, deadlineMs: 9000, signal: ac.signal }).catch((e) => e);
+  assert.ok(sp.partial === true && sp.elements.length === 0);
+  const msgs = []; try { await overpassProgressive(["a"], { fetcher: stall, attemptMs: 40, hedgeMs: 10, deadlineMs: 5000 }); } catch (e) { msgs.push(e.message); }
+  assert.ok(msgs[0] && !/aborted/i.test(msgs[0]), "never shows the raw abort text");
 });
+test("tiled search: 10/25/50 km searches split heavy squares until a dense city is fully collected", async () => {
+  const { overpassTiled, gridTiles, splitTile } = await import("../public/js/osm.js");
+  const lat0 = 43.5448, lon0 = -80.2482, KM = 1 / 110.574, KML = 1 / (111.32 * Math.cos((lat0 * Math.PI) / 180));
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const pts = []; for (let i = 0; i < 3500; i++) pts.push({ type: "node", id: i, lat: lat0 + (rnd() - 0.5) * 3 * KM, lon: lon0 + (rnd() - 0.5) * 3 * KML, tags: { name: "D" + i, shop: "x" } });
+  for (let i = 0; i < 500; i++) { const a = rnd() * 6.283, r = 3 + rnd() * 45; pts.push({ type: "node", id: 10000 + i, lat: lat0 + Math.sin(a) * r * KM, lon: lon0 + Math.cos(a) * r * KML, tags: { name: "R" + i, shop: "x" } }); }
+  const plan = resolve({ text: "small business" }), place = { lat: lat0, lon: lon0, area: null };
+  let reqs = 0, heavy = 0;
+  const fetcher = async (ep, o) => {
+    reqs++; const q = decodeURIComponent(o.body.slice(5)), m = q.match(/\((-?[\d.]+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\)/g).pop().match(/-?[\d.]+/g).map(Number);
+    const inb = pts.filter((p) => p.lat >= m[0] && p.lat <= m[2] && p.lon >= m[1] && p.lon <= m[3]);
+    if (inb.length > 700) { heavy++; return { ok: true, json: async () => ({ remark: "runtime error: Query timed out", elements: [] }) }; }
+    return { ok: true, json: async () => ({ elements: inb }) };
+  };
+  for (const km of [10, 25, 50]) {
+    reqs = 0; heavy = 0; const seenP = [];
+    const r = await overpassTiled({ place, plan, scope: { mode: "around", radiusKm: km } }, { fetcher, onProgress: (e) => seenP.push(e.length) });
+    const want = pts.filter((p) => dist(lat0, lon0, p.lat, p.lon) <= km * 1.02).length;
+    assert.equal(r.elements.length, want, km + " km finds everything inside the circle");
+    assert.ok(r.partial === false && r.failed === 0 && reqs < 160, `${km} km: ${reqs} requests`);
+    assert.ok(seenP.length > 1 && seenP.every((n, i) => !i || n >= seenP[i - 1]), "progress grows");
+    if (km === 10) assert.ok(heavy > 0, "dense tiles were split");
+  }
+  // every server failing with plain errors is reported, not hung
+  await assert.rejects(overpassTiled({ place, plan, scope: { mode: "around", radiusKm: 10 } }, { fetcher: async () => ({ ok: false, status: 429 }) }), /busy|Map server/);
+  assert.equal(splitTile([0, 0, 2, 2]).length, 4); assert.equal(gridTiles([0, 0, 0.5, 0.5], 14).length, 16);
+});
+function dist(la1, lo1, la2, lo2) { const r = Math.PI / 180, a = Math.sin(((la2 - la1) * r) / 2) ** 2 + Math.cos(la1 * r) * Math.cos(la2 * r) * Math.sin(((lo2 - lo1) * r) / 2) ** 2; return 12742 * Math.asin(Math.sqrt(a)); }
