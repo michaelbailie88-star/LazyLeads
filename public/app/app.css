@@ -82,3 +82,11 @@ body{background:linear-gradient(180deg,#FFF8DC 0,var(--paper) 280px)}
 .magic .warn{color:var(--ink)}
 
 .brand{display:inline-flex;align-items:center;gap:10px}.mk{border-radius:50%;border:2px solid var(--lime)}.gatelogo{display:block;width:180px;height:auto;border-radius:16px;margin:0 auto 14px}
+
+.views{display:flex;gap:6px}.views button{flex:1;border-radius:10px;min-height:44px;background:#fff;color:var(--navy);border-width:2px}.views button[aria-selected=true]{background:var(--navy);color:var(--lime);border-color:var(--navy)}.views b{margin-left:.3em}
+.scanstat{font-weight:700;font-size:.92rem;color:var(--muted)}
+.scanlist{display:grid;gap:12px}@media(min-width:900px){.scanlist{grid-template-columns:1fr 1fr}}
+.scan{background:var(--card);border:1px solid var(--line);border-left:8px solid var(--navy);border-radius:var(--r);padding:14px;box-shadow:var(--sh)}
+.scan-h{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:start;margin-bottom:10px}
+.scan .nm{font-weight:800;font-size:1.05rem}.scan .sb{color:var(--muted);font-size:.88rem;word-break:break-word}.scan-s{text-align:right}
+.ic.ok{background:var(--lime);color:var(--navy)}.ic.bad{background:#FDE8E6;color:var(--bad)}

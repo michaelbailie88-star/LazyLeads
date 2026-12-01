@@ -18,7 +18,7 @@ const S = {
   cred: store.get("cred", null), session: null,
   leads: store.get("leads", {}), enrich: store.get("enrich", {}), meta: store.get("meta", {}), ids: store.get("ids", []),
   suppress: store.get("suppress", []), log: store.get("log", []), profile: store.get("profile", null),
-  scores: {}, scan: {}, open: null, tab: "overview", busy: false, stop: false, places: [], mail: null,
+  scores: {}, scan: {}, queue: new Set(), view: "biz", open: null, tab: "overview", busy: false, stop: false, places: [], mail: null,
 };
 
 // ---------- safe DOM: scraped data only ever reaches the page through textContent
@@ -88,6 +88,7 @@ function initForm() {
   const fs = $("fStatus"); STATUSES.forEach((s) => fs.append(h("option", { value: s }, s)));
   const ex = () => { const p = resolve({ text: $("keyword").value, catId: $("category").value }); $("explain").textContent = "Searching: " + p.label; };
   $("keyword").addEventListener("input", ex); $("category").addEventListener("change", ex); ex();
+  $("vBiz").addEventListener("click", () => { S.view = "biz"; renderList(); }); $("vScans").addEventListener("click", () => { S.view = "scans"; renderList(); });
   $("searchForm").addEventListener("submit", (e) => { e.preventDefault(); runSearch(0); });
   for (const id of ["fTier", "fStatus", "fEmail", "fHide"]) $(id).addEventListener("change", renderList);
 }
@@ -148,7 +149,47 @@ function visibleIds() {
     return true;
   }).sort((a, b) => TIER_ORDER[S.scores[a].tier] - TIER_ORDER[S.scores[b].tier] || S.scores[b].total - S.scores[a].total);
 }
+function scanIds() {
+  const known = new Set([...Object.keys(S.enrich), ...Object.keys(S.scan), ...S.queue].filter((id) => S.leads[id]));
+  const rank = (id) => (S.scan[id] === "loading" ? 0 : S.queue.has(id) ? 1 : S.scan[id] && S.scan[id].error ? 2 : 3);
+  return [...known].sort((a, b) => rank(a) - rank(b) || ((S.enrich[b] && S.enrich[b].scannedAt) || 0) - ((S.enrich[a] && S.enrich[a].scannedAt) || 0) || S.leads[a].name.localeCompare(S.leads[b].name));
+}
+function drawViews() {
+  const n = scanIds().length, scanned = Object.keys(S.enrich).filter((id) => S.leads[id]).length, left = S.session ? (isOwnerRole() ? "unlimited" : quotaLeft()) : 0;
+  $("vBiz").setAttribute("aria-selected", S.view === "biz"); $("vScans").setAttribute("aria-selected", S.view === "scans");
+  $("nBiz").textContent = S.ids.length; $("nScans").textContent = n;
+  $("scanStat").textContent = `${S.ids.length} found · ${scanned} scanned · ${left} scans left`;
+  $("list").classList.toggle("hidden", S.view !== "biz"); $("scanList").classList.toggle("hidden", S.view !== "scans"); $("fDetails").classList.toggle("hidden", S.view !== "biz");
+}
+const ago = (t) => { if (!t) return ""; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago"; };
+function renderScans() {
+  const box = $("scanList"), ids = scanIds(); box.replaceChildren();
+  if (!ids.length) { box.append(h("p", { class: "fine" }, "No scans yet. Open a business and press Scan now, or use Scan sites to scan the top ones. Every scan will be listed here with what it found.")); return; }
+  for (const id of ids) {
+    const l = S.leads[id], s = S.scores[id], en = S.enrich[id], st = S.scan[id], ems = emailsOf(id), ph = phoneOf(id);
+    const state = st === "loading" ? ["Scanning…", "st"] : S.queue.has(id) ? ["Queued", "st"] : st && st.error ? ["Failed", "bad"] : en && en.status && en.status !== "ok" ? ["Couldn't read site", "bad"] : ["Scanned", "ok"];
+    const body = [];
+    if (st && st.error) body.push(h("div", { class: "stat-line err" }, h("span", {}, st.error), h("button", { type: "button", class: "sm", onclick: () => enrichLead(id, true).then(() => renderList()).catch(() => renderList()) }, "Retry")));
+    else if (en) {
+      const soc = Object.assign({}, en.socials); if (l.facebook && !soc.facebook) soc.facebook = l.facebook; if (l.instagram && !soc.instagram) soc.instagram = l.instagram;
+      const f = en.signals ? siteFindings(en.signals, { host: hostOf(en.finalUrl || l.website), now: new Date() }) : null;
+      body.push(kv([
+        ["Email", ems.length ? ems.map((e) => h("div", {}, link("mailto:" + e, e))) : "None found"],
+        ["Phone", ph ? h("div", {}, link("tel:" + ph.replace(/[^\d+]/g, ""), ph)) : "None found"],
+        ["Social", Object.keys(soc).length ? Object.entries(soc).map(([k, v]) => h("span", {}, link(v, k), " ")) : "None found"],
+        ["People", (en.people || []).length ? en.people.map((p) => h("div", {}, p.name, p.role ? ` (${p.role})` : "")) : "No names published"],
+        f ? ["Report", h("div", {}, h("b", {}, `${f.issues.length} issue${f.issues.length === 1 ? "" : "s"}`), ` holding it back · ${f.good.length} working well`, f.issues.slice(0, 3).map((i) => h("div", { class: "find bad" }, i.short)))] : null,
+      ]));
+    }
+    box.append(h("div", { class: "scan" },
+      h("div", { class: "scan-h" }, s ? h("span", { class: "badge " + s.tier }, s.total) : null,
+        h("div", {}, h("div", { class: "nm" }, l.name), h("div", { class: "sb" }, [l.catLabel, l.city].filter(Boolean).join(" · "), l.website ? [" · ", link(l.website, hostOf(l.website) || l.website)] : null)),
+        h("div", { class: "scan-s" }, h("span", { class: "ic " + state[1] }, state[0]), en && en.scannedAt ? h("div", { class: "fine" }, ago(en.scannedAt)) : null)),
+      ...body, h("div", { class: "actions" }, h("button", { type: "button", class: "sm primary", onclick: () => openCard(id) }, "Open full card"))));
+  }
+}
 function renderList() {
+  drawViews(); if (S.view === "scans") renderScans();
   const ids = visibleIds(), box = $("list"); box.replaceChildren();
   $("count").textContent = `${ids.length} shown of ${S.ids.length}`;
   for (const id of ids) {
@@ -159,7 +200,7 @@ function renderList() {
       h("span", {}, h("span", { class: "nm" }, l.name), h("span", { class: "sb" }, [l.catLabel, l.city].filter(Boolean).join(" · ")),
         h("span", { class: "why" }, s.flags[0] || s.trackLabel),
         h("span", { class: "icons" }, h("span", { class: "ic" + (ems.length ? "" : " off") }, "email"), h("span", { class: "ic" + (ph ? "" : " off") }, "phone"), h("span", { class: "ic" + (l.website || soc ? "" : " off") }, "web"),
-          S.scan[id] === "loading" ? h("span", { class: "ic st" }, "scanning…") : S.scan[id] && S.scan[id].error ? h("span", { class: "ic st" }, "scan failed") : l.website && !en ? h("span", { class: "ic st" }, "not scanned") : null,
+          S.queue.has(id) ? h("span", { class: "ic st" }, "queued") : S.scan[id] === "loading" ? h("span", { class: "ic st" }, "scanning…") : S.scan[id] && S.scan[id].error ? h("span", { class: "ic st" }, "scan failed") : l.website && !en ? h("span", { class: "ic st" }, "not scanned") : null,
           m.status && m.status !== "New" ? h("span", { class: "ic st" }, m.status) : null))));
   }
   if (!ids.length) box.append(h("p", { class: "fine" }, "Nothing matches these filters."));
@@ -170,7 +211,7 @@ async function enrichLead(id, force) {
   const l = S.leads[id]; if (!l || !l.website) return null;
   if (S.enrich[id] && !force) return S.enrich[id];
   if (quotaLeft() <= 0) { S.scan[id] = { error: "No scans left this month." }; throw new Error("quota"); }
-  S.scan[id] = "loading"; if (S.open === id) drawSheet();
+  S.scan[id] = "loading"; if (S.open === id) drawSheet(); renderList();
   let r, j;
   try { r = await fetch("/api/ll-enrich", { method: "POST", headers: headers(), body: JSON.stringify({ url: l.website }) }); j = await r.json().catch(() => ({})); }
   catch { S.scan[id] = { error: "Couldn't reach the server. Check your connection." }; throw new Error("net"); }
@@ -179,24 +220,24 @@ async function enrichLead(id, force) {
     S.scan[id] = { error: msg }; if (r.status === 401 || r.status === 403) throw new Error("auth"); throw new Error(r.status === 429 ? "quota" : "fail");
   }
   if (j.quota && S.session) { S.session.quota = j.quota; drawScansLeft(); }
-  delete S.scan[id]; S.enrich[id] = j; save(); rescore(id); return j;
+  delete S.scan[id]; j.scannedAt = Date.now(); S.enrich[id] = j; save(); rescore(id); return j;
 }
 async function enrichVisible() {
   if (S.busy) return;
   let ids = visibleIds().filter((id) => S.leads[id].website && !S.enrich[id]);
   if (!ids.length) { toast("Nothing left to scan in this view."); return; }
   const left = quotaLeft(); if (ids.length > left) { ids = ids.slice(0, left); if (!ids.length) { toast("No scans left this month."); return; } toast(`Scanning the top ${ids.length} (that's all your scans this month).`); }
-  S.busy = true; S.stop = false; $("btnStop").classList.remove("hidden"); $("btnEnrichAll").disabled = true;
+  S.queue = new Set(ids); S.view = "scans"; S.busy = true; S.stop = false; $("btnStop").classList.remove("hidden"); $("btnEnrichAll").disabled = true;
   const bar = $("progress"); bar.classList.remove("hidden"); let done = 0, i = 0, fatal = false;
   const worker = async () => {
     while (!S.stop && !fatal) {
-      const id = ids[i++]; if (id == null) return;
+      const id = ids[i++]; if (id == null) return; S.queue.delete(id);
       try { await enrichLead(id); } catch (e) { if (/^(auth|quota)$/.test(e.message)) fatal = true; }
       done++; bar.firstElementChild.style.width = Math.round((done / ids.length) * 100) + "%"; say(`Scanned ${done} of ${ids.length}…`); renderList();
     }
   };
   await Promise.all([worker(), worker(), worker()]);
-  S.busy = false; $("btnStop").classList.add("hidden"); $("btnEnrichAll").disabled = false; bar.classList.add("hidden");
+  S.queue.clear(); S.busy = false; $("btnStop").classList.add("hidden"); $("btnEnrichAll").disabled = false; bar.classList.add("hidden");
   say(S.stop ? `Stopped after ${done}.` : fatal ? "Stopped. See the message on the business card." : `Done. Scanned ${done}.`); renderList();
 }
 

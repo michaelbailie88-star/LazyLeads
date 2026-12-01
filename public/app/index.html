@@ -40,8 +40,10 @@
 
  <section id="results" class="hidden">
   <div class="toolbar">
+   <div class="views" role="tablist"><button type="button" id="vBiz" role="tab" aria-selected="true">Businesses <b id="nBiz"></b></button><button type="button" id="vScans" role="tab" aria-selected="false">Scans <b id="nScans"></b></button></div>
+   <div class="scanstat" id="scanStat"></div>
    <div class="count" id="count"></div>
-   <details class="filters"><summary>Filter</summary>
+   <details class="filters" id="fDetails"><summary>Filter</summary>
     <div class="row three">
      <label>Show <select id="fTier"><option value="">All</option><option value="hot">Hot only</option><option value="warm">Warm and up</option><option value="cool">Cool and up</option></select></label>
      <label>Status <select id="fStatus"><option value="">Any</option></select></label>
@@ -51,6 +53,7 @@
   </div>
   <div class="progress hidden" id="progress"><i></i></div>
   <div id="list" class="list"></div>
+  <div id="scanList" class="scanlist hidden"></div>
  </section>
 </main>
 
