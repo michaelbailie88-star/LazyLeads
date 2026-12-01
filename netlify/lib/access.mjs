@@ -85,6 +85,12 @@ export async function createCode({ label = "", limit = 100, expiresAt = null, no
   }
   throw new Error("Could not generate a unique code.");
 }
+export async function peekCode(code) { // read-only: does this code exist and is it usable? (used by the request-access flow)
+  code = normCode(code);
+  if (!CODE_RE.test(code)) return null;
+  const { r } = await readCode(code);
+  return r ? { revoked: !!r.revoked, expired: !!(r.expiresAt && new Date(r.expiresAt) < new Date()) } : null;
+}
 export async function listCodes(now = new Date()) {
   const s = await store();
   const { blobs } = await s.list();

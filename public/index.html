@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="/ds.css">
 <style>
  header{padding:18px 0}.brand{font-weight:800;letter-spacing:-.02em;font-size:1.15rem}.brand b{color:var(--lime)}.brand{display:inline-flex;align-items:center;gap:10px}.mk{border-radius:50%;border:2px solid var(--lime)}
- .dark{background:linear-gradient(90deg,#0E1A0C 0%,#0E1A0C 38%,rgba(14,26,12,0) 62%),url(/img/logo.jpg) right center/contain no-repeat,#1C2C19;min-height:640px}
+ .dark{background:linear-gradient(90deg,#0E1A0C 0%,#0E1A0C 38%,rgba(14,26,12,0) 62%),url(/img/logo.jpg) right max(0px,calc((100vw - 1000px)/2 - 65px)) center/contain no-repeat,#1F2C19;min-height:640px}
  .hero{padding:40px 0 72px;display:grid;gap:36px;align-items:center}@media(min-width:880px){.hero{grid-template-columns:1.1fr .9fr}}
  .mock{background:#fff;color:var(--ink);border-radius:20px;padding:16px;box-shadow:0 24px 60px rgba(0,0,0,.45);transform:rotate(2deg);max-width:380px;justify-self:center;border-left:10px solid var(--hot)}
  .mock .r{display:flex;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}.mock .r:last-child{border:0}
@@ -93,10 +93,15 @@ body{background:#F5E8CB}
  var f=document.getElementById("f"),m=document.getElementById("m");
  f.addEventListener("submit",function(e){
   e.preventDefault();
-  var b=new URLSearchParams(new FormData(f)).toString();
+  var fd=new FormData(f),b=new URLSearchParams(fd).toString(),d={name:fd.get("name"),email:fd.get("email"),offer:fd.get("offer"),"bot-field":fd.get("bot-field")};
   m.textContent="Sending…";m.className="msg";
   fetch("/",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:b})
-   .then(function(r){if(!r.ok)throw 0;f.reset();m.textContent="Thanks. We'll email you an invite code.";})
+   .then(function(r){if(!r.ok)throw 0;
+    return fetch("/api/ll-request",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(d)}).then(function(x){return x.json().catch(function(){return {};}).then(function(j){return {ok:x.ok,j:j,s:x.status};});}).catch(function(){return {ok:false,j:{},s:0};});})
+   .then(function(r){
+    if(r.ok){f.reset();m.textContent="Thanks. Your invite code is on its way. Check your inbox, and your spam folder just in case.";}
+    else if(r.s===400||r.s===429){m.textContent=(r.j&&r.j.error)||"Please check your details and try again.";m.className="msg err";}
+    else{f.reset();m.textContent="Thanks. Your request is in and we'll email you an invite code.";}})
    .catch(function(){m.textContent="Couldn't send. Please try again.";m.className="msg err";});
  });
 </script>
