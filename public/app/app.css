@@ -97,3 +97,5 @@ body{background:linear-gradient(180deg,#FFF8DC 0,var(--paper) 280px)}
 .plan{background:#fff;color:var(--ink);border-radius:var(--r);padding:16px;border:3px solid transparent}.plan.pro{border-color:var(--lime)}
 .plan h3{margin:0}.plan .price{font-size:1.7rem;font-weight:800;margin:.2em 0}.plan .price small{font-size:.85rem;font-weight:600;color:var(--muted)}
 .plan ul{padding-left:1.1em;margin:.4em 0 1em}.plan .btn{display:block;text-align:center}
+
+.search select:disabled,.search input:disabled{opacity:.45;cursor:not-allowed}.saverow{margin:.2em 0 .4em}.saved{display:inline-flex;align-items:center;gap:2px}.saved .x{min-height:36px;padding:.25em .6em}

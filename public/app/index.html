@@ -32,9 +32,12 @@
    <label>How far <select id="scope"><option value="city">This city or town only</option><option value="10">City + 10 km around</option><option value="25">City + 25 km around</option><option value="50">City + 50 km around</option></select></label>
    <div class="goes"><button class="primary" id="btnSearch" type="submit">Find businesses</button><button id="btnShow" type="button" class="hidden">Show what I have</button></div>
   </div>
+  <p class="fine" id="formHint" aria-live="polite"></p>
   <p class="explain" id="explain" aria-live="polite"></p>
   <p class="fine hidden" id="wideNote" role="note"></p>
   <p class="msg" id="msg" role="status"></p>
+  <div class="saverow"><button type="button" class="sm" id="btnSave">Save this search</button></div>
+  <details id="savedBox" class="hidden"><summary id="savedSum">Saved searches</summary><p class="fine">Kept only in this browser, never on our servers. Picking one fills in the form; press Find businesses to run it.</p><div id="savedList" class="chips"></div></details>
   <div id="placePick" class="hidden"></div>
   <div id="nudge" class="hidden"></div>
  </form>

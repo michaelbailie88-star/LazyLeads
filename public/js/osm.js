@@ -120,7 +120,15 @@ export function inferCategory(tags, hint = []) {
   return { id: "", label: "Local business" };
 }
 
-export function parseElements(elements, { cats = [], place } = {}) {
+// Nearest named town/city/village to a point, from the place nodes fetched for this search.
+export function nearestTown(lat, lon, towns) {
+  let best = null, bd = Infinity;
+  for (const t of towns || []) { const d = dist(lat, lon, t.lat, t.lon); if (d < bd) { bd = d; best = t; } }
+  return best;
+}
+// cityFallback: true only when the search was bounded by the place's own boundary (a city search), so a business
+// with no addr:city really is inside that place. Otherwise the town is the nearest mapped town, flagged cityNear.
+export function parseElements(elements, { cats = [], place, towns = [], cityFallback = false } = {}) {
   const out = new Map();
   for (const el of elements || []) {
     const t = el.tags || {};
@@ -134,11 +142,12 @@ export function parseElements(elements, { cats = [], place } = {}) {
       lat: lat ?? null, lon: lon ?? null,
       website, phone: fmtPhone(t.phone || t["contact:phone"] || ""), email: first(t.email || t["contact:email"]).toLowerCase(),
       facebook: normSocial(t["contact:facebook"] || t.facebook, "https://facebook.com/"), instagram: normSocial(t["contact:instagram"] || t.instagram, "https://instagram.com/"),
-      street: [t["addr:housenumber"], t["addr:street"]].filter(Boolean).join(" "), city: t["addr:city"] || (place && place.city) || "",
+      street: [t["addr:housenumber"], t["addr:street"]].filter(Boolean).join(" "), city: t["addr:city"] || (cityFallback && place && place.city) || "", cityNear: false,
       province: provinceCode(t["addr:province"] || t["addr:state"] || "") || (place && place.province) || "", postcode: t["addr:postcode"] || "",
       hours: t.opening_hours || "", brand: t.brand || t["brand:wikidata"] || t["brand:wikipedia"] || "", operator: t.operator || t.owner || "",
       source: "OpenStreetMap",
     };
+    if (!lead.city && lat != null && towns.length) { const nt = nearestTown(lat, lon, towns); if (nt) { lead.city = nt.name; lead.cityNear = true; } }
     const keyA = normName(name) + "|" + lead.phone.replace(/\D/g, "");
     const keyB = normName(name) + "|" + (lat != null ? lat.toFixed(3) + "," + lon.toFixed(3) : el.id);
     const k = lead.phone ? keyA : keyB;
@@ -273,4 +282,16 @@ export async function overpassTiled({ place, plan, scope = {}, limit = 3000 }, {
   finally { clearTimeout(deadline); if (signal) signal.removeEventListener("abort", stop); }
   if (!ok && !stopped) throw lastErr || busyErr();
   return { elements: [...seen.values()], failed, partial: stopped || queue.length > 0 };
+}
+
+// Named places around a search, used to say which town a business is in when its map entry has no addr:city.
+// Returns [{name, lat, lon}], or [] if the map servers don't answer in time (the town is then left blank, never guessed).
+export async function fetchTowns({ place, scope = {}, wide = false }, { fetcher = fetch, endpoints = OVERPASS, attemptMs = 15000, hedgeMs = 4000, signal } = {}) {
+  const kinds = wide && !place.province ? "city|town" : "city|town|village";
+  const [s, w, n, e] = searchBox({ place, scope }), pad = 0.1;
+  const q = `[out:json][timeout:20];\nnode["place"~"^(${kinds})$"]["name"](${(s - pad).toFixed(4)},${(w - pad).toFixed(4)},${(n + pad).toFixed(4)},${(e + pad).toFixed(4)});\nout;`;
+  const live = new Set(), one = makePiece({ fetcher, endpoints, attemptMs, hedgeMs, live });
+  if (signal) { if (signal.aborted) return []; signal.addEventListener("abort", () => { for (const f of [...live]) f(null); }, { once: true }); }
+  const r = await one(q, 0);
+  return r && r.els ? r.els.filter((x) => x.tags && x.tags.name && x.lat != null).map((x) => ({ name: x.tags.name, lat: x.lat, lon: x.lon })) : [];
 }

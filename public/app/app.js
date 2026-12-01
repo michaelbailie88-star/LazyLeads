@@ -1,6 +1,6 @@
 import { CATEGORIES, CATEGORY_GROUPS, PROVINCES, categoryById, provinceName } from "../js/categories.js";
 import { resolve, related } from "../js/intent.js";
-import { geocode, overpassTiled, parseElements, normName } from "../js/osm.js";
+import { geocode, overpassTiled, fetchTowns, parseElements, normName } from "../js/osm.js";
 import { scoreLead, markMultiLocation, hostOf, TIER_ORDER, siteFindings } from "../js/score.js";
 import { buildEmail, gmailComposeUrl, callScript, hindsitedLink } from "../js/email.js";
 import { OFFERS, SWATCHES, emptyProfile, ownerProfile, profileProblems, effective, offerById } from "../js/profile.js";
@@ -18,7 +18,7 @@ const store = {
 const S = {
   cred: store.get("cred", null), session: null,
   leads: store.get("leads", {}), enrich: store.get("enrich", {}), meta: store.get("meta", {}), ids: store.get("ids", []),
-  suppress: store.get("suppress", []), log: store.get("log", []), profile: store.get("profile", null),
+  suppress: store.get("suppress", []), log: store.get("log", []), profile: store.get("profile", null), searches: store.get("searches", []),
   scores: {}, scan: {}, queue: new Set(), view: "biz", open: null, tab: "overview", busy: false, stop: false, places: [], mail: null,
 };
 
@@ -60,6 +60,8 @@ function rescore(id) {
 }
 const rescoreAll = () => { for (const id of Object.keys(S.leads)) rescore(id); };
 
+// A town read from the business's own map entry is exact; one worked out from the nearest town is shown as "near".
+const cityOf = (l) => (l.city ? (l.cityNear ? "near " : "") + l.city : "");
 // ---------- access
 const headers = () => ({ "content-type": "application/json", ...(S.cred ? (S.cred.kind === "key" ? { "x-ll-key": S.cred.value } : { "x-ll-code": S.cred.value }) : {}) });
 const quotaLeft = () => (isOwnerRole() ? Infinity : S.session && S.session.quota ? Math.max(0, S.session.quota.limit - S.session.quota.used) : 0);
@@ -138,8 +140,8 @@ async function checkSession(cred) {
 function showGate(msg) { $("main").classList.add("hidden"); $("gate").classList.remove("hidden"); S.session = null; drawScansLeft(); $("gateMsg").textContent = msg || ""; $("gateMsg").className = "msg" + (msg ? " err" : ""); }
 // Saved leads, scans, notes, do-not-contact list, consent log and profile belong to one account. Signing in as a
 // different account parks the previous account's data (kept, never deleted) and loads the new account's own.
-const ACCT_KEYS = ["leads", "enrich", "meta", "ids", "suppress", "log", "profile"];
-const ACCT_EMPTY = { leads: {}, enrich: {}, meta: {}, ids: [], suppress: [], log: [], profile: null };
+const ACCT_KEYS = ["leads", "enrich", "meta", "ids", "suppress", "log", "profile", "searches"];
+const ACCT_EMPTY = { leads: {}, enrich: {}, meta: {}, ids: [], suppress: [], log: [], profile: null, searches: [] };
 const acctId = (cred) => { let x = 5381; const t = `${cred.kind}:${cred.value}`; for (let i = 0; i < t.length; i++) x = ((x * 33) ^ t.charCodeAt(i)) >>> 0; return "a" + x.toString(36); };
 const hasData = (o) => ACCT_KEYS.some((k) => { const v = o[k]; return v && (Array.isArray(v) ? v.length : Object.keys(v).length); });
 function swapAccount(cred, owner, resume) {
@@ -153,7 +155,7 @@ function swapAccount(cred, owner, resume) {
   next = { ...ACCT_EMPTY, ...(next || {}) };
   for (const k of ACCT_KEYS) { S[k] = next[k]; store.set(k, next[k]); }
   store.del("stash_" + id); store.set("owner", id);
-  S.scores = {}; S.scan = {}; S.queue = new Set(); S.open = null; S.view = "biz"; $("results").classList.add("hidden");
+  S.scores = {}; S.scan = {}; S.queue = new Set(); S.open = null; S.view = "biz"; $("results").classList.add("hidden"); drawSaved();
 }
 async function enter(cred) {
   const resume = cred === S.cred;
@@ -171,17 +173,51 @@ function initForm() {
   const cat = $("category"); cat.append(h("option", { value: "" }, "Anything (use the box)"));
   for (const g of CATEGORY_GROUPS) { const og = h("optgroup", { label: g }); CATEGORIES.filter((c) => c.group === g).forEach((c) => og.append(h("option", { value: c.id }, c.label))); cat.append(og); }
   const fs = $("fStatus"); STATUSES.forEach((s) => fs.append(h("option", { value: s }, s)));
-  const ex = () => { const p = resolve({ text: $("keyword").value, catId: $("category").value }); $("explain").textContent = "Searching: " + p.label; };
-  $("keyword").addEventListener("input", ex); $("category").addEventListener("change", ex); ex();
-  $("where").addEventListener("input", drawWideNote); $("province").addEventListener("change", drawWideNote); drawWideNote();
+  const ex = () => { syncForm(); const i = inputs(), p = resolve({ text: i.text, catId: i.catId }); $("explain").textContent = "Searching: " + p.label; drawWideNote(); };
+  for (const id of ["keyword", "where"]) $(id).addEventListener("input", ex); for (const id of ["category", "province", "scope"]) $(id).addEventListener("change", ex); ex();
+  $("btnSave").addEventListener("click", saveSearch); drawSaved();
   $("vBiz").addEventListener("click", () => { S.view = "biz"; renderList(); }); $("vScans").addEventListener("click", () => { S.view = "scans"; renderList(); });
   $("searchForm").addEventListener("submit", (e) => { e.preventDefault(); runSearch(0); });
   for (const id of ["fTier", "fStatus", "fEmail", "fHide"]) $(id).addEventListener("change", renderList);
 }
+// ---------- which form fields count
+// A typed city decides the place (the province is only filled in from it). No city: the province, or all of Canada, is the place and the
+// radius doesn't apply. Typed words decide what to look for (the business type list is ignored); with nothing typed, the list decides.
+function inputs() {
+  const where = $("where").value.trim(), text = $("keyword").value.trim();
+  return { where, province: where ? "" : $("province").value, wide: !where, sc: where ? $("scope").value : "city", text, catId: text ? "" : $("category").value };
+}
+function syncForm() {
+  const where = $("where").value.trim(), text = $("keyword").value.trim();
+  $("province").disabled = !!where; $("scope").disabled = !where; $("category").disabled = !!text;
+  const parts = [];
+  if (where) parts.push("The province comes from the city you typed, so it doesn't change the search.");
+  else parts.push("No city typed, so the distance doesn't apply: this searches the whole " + ($("province").value ? "province" : "country") + ".");
+  if (text) parts.push("You typed what to look for, so the business type list is ignored.");
+  $("formHint").textContent = parts.join(" ");
+}
+// ---------- saved searches (kept only in this browser, per account)
+const searchName = (q) => `${q.keyword || (q.category && categoryById(q.category) ? categoryById(q.category).label : "All businesses")} · ${q.where || (q.province ? provinceName(q.province) : "All of Canada")}${q.where && q.scope !== "city" ? " +" + q.scope + " km" : ""}`;
+function saveSearch() {
+  const i = inputs(), q = { where: i.where, province: i.province, scope: i.sc, keyword: i.text, category: i.catId };
+  const key = JSON.stringify(q), list = S.searches.filter((x) => JSON.stringify({ where: x.where, province: x.province, scope: x.scope, keyword: x.keyword, category: x.category }) !== key);
+  S.searches = [{ id: "s" + Date.now().toString(36), ...q, name: searchName(q) }, ...list].slice(0, 30); store.set("searches", S.searches); drawSaved(); toast("Search saved in this browser.");
+}
+function drawSaved() {
+  const box = $("savedBox"), list = $("savedList"); if (!box) return;
+  box.classList.toggle("hidden", !S.searches.length); $("savedSum").textContent = `Saved searches (${S.searches.length})`;
+  list.replaceChildren(...S.searches.map((q) => h("span", { class: "saved" },
+    h("button", { type: "button", class: "chip", onclick: () => loadSearch(q) }, q.name),
+    h("button", { type: "button", class: "chip x", "aria-label": "Delete saved search " + q.name, onclick: () => { S.searches = S.searches.filter((x) => x.id !== q.id); store.set("searches", S.searches); drawSaved(); } }, "×"))));
+}
+function loadSearch(q) {
+  $("where").value = q.where || ""; $("province").value = q.province || ""; $("scope").value = q.scope || "city"; $("keyword").value = q.keyword || ""; $("category").value = q.category || "";
+  $("keyword").dispatchEvent(new Event("input")); $("btnSearch").focus();
+}
 // Every search stops by itself: a city or 10 km around takes up to 45 s, 25 or 50 km up to 75 s, a province or Canada up to 90 s.
 const limitSec = (wide, sc) => (wide ? 90 : sc === "city" || +sc <= 10 ? 45 : 75);
 function drawWideNote() {
-  const n = $("wideNote"), wide = !$("where").value.trim(), pv = $("province").value;
+  const n = $("wideNote"), { wide, province: pv } = inputs();
   if (!wide) { n.classList.add("hidden"); return; }
   n.textContent = `No city typed, so this searches ${pv ? provinceName(pv) : "all of Canada"}. The free map servers can't finish a whole ${pv ? "province" : "country"}: you'll get a partial list, and the search stops by itself after ${limitSec(true)} seconds. Add a city or pick a category for a fuller list.`;
   n.classList.remove("hidden");
@@ -196,36 +232,41 @@ async function widePlace(province) {
 }
 async function runSearch(placeIdx = 0) {
   if (S.busy) return;
-  const where = $("where").value.trim(), province = $("province").value, wide = !where;
+  syncForm(); const { where, province, wide, sc, text, catId } = inputs();
   if (!(await searchGate())) return;
-  const plan = resolve({ text: $("keyword").value, catId: $("category").value });
-  const sc = wide ? "city" : $("scope").value, scope = sc === "city" ? { mode: "area" } : { mode: "around", radiusKm: +sc };
+  const plan = resolve({ text, catId });
+  const scope = sc === "city" ? { mode: "area" } : { mode: "around", radiusKm: +sc };
   S.busy = true; $("btnSearch").disabled = true; $("placePick").classList.add("hidden"); $("nudge").classList.add("hidden");
   try {
     say("Finding the place…");
     if (wide) S.places = [await widePlace(province)];
-    else if (placeIdx === 0 || !S.places.length) S.places = await geocode(where, province);
+    else if (placeIdx === 0 || !S.places.length) S.places = await geocode(where, "");
     const place = S.places[placeIdx];
+    if (!wide && place.province && [...$("province").options].some((o) => o.value === place.province)) $("province").value = place.province; // associated, not a filter
     const t0 = Date.now(); let found = 0;
     const tick = () => say(`Searching ${place.label} for ${plan.label.toLowerCase()}… ${found} business${found === 1 ? "" : "es"} found so far · ${Math.round((Date.now() - t0) / 1000)}s of ${limitSec(wide, sc)}s max`);
     tick(); const timer = setInterval(tick, 500);
+    const stopCtl = new AbortController(); const cityFallback = !wide && scope.mode === "area"; let towns = [];
+    const townsP = cityFallback ? Promise.resolve([]) : fetchTowns({ place, scope, wide }, { signal: stopCtl.signal }).then((t) => { towns = t; return t; }).catch(() => []);
+    // (the town is always re-worked out each search, so an old wrong one can't stick)
     const apply = (els) => {
-      const ls = markMultiLocation(parseElements(els, { cats: plan.cats, place })), fresh = [];
-      for (const l of ls) { const old = S.leads[l.id]; S.leads[l.id] = old ? { ...l, ...Object.fromEntries(Object.entries(old).filter(([, v]) => v)), multi: l.multi } : l; fresh.push(l.id); }
+      const ls = markMultiLocation(parseElements(els, { cats: plan.cats, place, towns, cityFallback })), fresh = [];
+      for (const l of ls) { const old = S.leads[l.id]; S.leads[l.id] = old ? { ...l, ...Object.fromEntries(Object.entries(old).filter(([, v]) => v)), multi: l.multi, city: l.city, cityNear: l.cityNear } : l; fresh.push(l.id); }
       S.ids = fresh; rescoreAll(); $("results").classList.remove("hidden"); renderList(); return ls;
     };
-    const stopCtl = new AbortController(), stopBtn = $("btnShow"); stopBtn.classList.remove("hidden"); let byUser = false; stopBtn.onclick = () => { byUser = true; stopCtl.abort(); };
+    const stopBtn = $("btnShow"); stopBtn.classList.remove("hidden"); let byUser = false; stopBtn.onclick = () => { byUser = true; stopCtl.abort(); };
     let res, lastDraw = 0;
     try {
       res = await overpassTiled({ place, plan, scope }, { signal: stopCtl.signal, deadlineMs: limitSec(wide, sc) * 1000, ...(wide ? { cellKm: 1e6, maxDepth: 9 } : {}), onProgress: (e) => {
-        found = parseElements(e, { cats: plan.cats, place }).length; tick();
+        found = parseElements(e, { cats: plan.cats, place, cityFallback }).length; tick();
         if (Date.now() - lastDraw > 1200) { lastDraw = Date.now(); apply(e); } // show businesses as they land
       } });
     } finally { clearInterval(timer); stopBtn.classList.add("hidden"); }
+    if (!cityFallback) await Promise.race([townsP, new Promise((r) => setTimeout(r, 6000))]); // towns arrive before the final list is drawn
     const leads = apply(res.elements); save();
     const msg = (leads.length ? `${leads.length} businesses found${sc === "city" ? " in" : " around"} ${place.label}.${res.partial ? (byUser ? " You stopped the search, so this is what loaded." : wide ? ` Partial list: a whole ${province ? "province" : "country"} is too big for the free map servers to finish, so it stopped at the time limit. Add a city or pick a category to go deeper.` : ` It stopped at the ${limitSec(wide, sc)} second limit, so this is what loaded. Search again for more.`) : res.failed ? " Some map servers were slow, so search again for more." : ""}` : res.partial ? "The map servers were too slow this time. Wait a minute and search again." : "Nothing is mapped there for that search.");
     if (wide) $("nudge").classList.add("hidden"); else drawNudge(leads.length, plan, sc);
-    say(msg + (await recordSearch(leads.length, searchFp(place, plan, wide, province))));
+    say(msg + (await recordSearch(leads.length, searchFp(S.places[0] || place, plan, wide, province))));
     if (S.places.length > 1) {
       const box = $("placePick");
       box.replaceChildren(h("div", { class: "fine" }, "Not the right place? Try:"), h("div", { class: "place" }, S.places.slice(0, 6).map((p, i) => h("button", { type: "button", class: "chip" + (i === placeIdx ? " primary" : ""), onclick: () => { S.busy = false; runSearch(i); } }, p.label))));
@@ -293,7 +334,7 @@ function renderScans() {
     }
     box.append(h("div", { class: "scan" },
       h("div", { class: "scan-h" }, s ? h("span", { class: "badge " + s.tier }, s.total) : null,
-        h("div", {}, h("div", { class: "nm" }, l.name), h("div", { class: "sb" }, [l.catLabel, l.city].filter(Boolean).join(" · "), l.website ? [" · ", link(l.website, hostOf(l.website) || l.website)] : null)),
+        h("div", {}, h("div", { class: "nm" }, l.name), h("div", { class: "sb" }, [l.catLabel, cityOf(l)].filter(Boolean).join(" · "), l.website ? [" · ", link(l.website, hostOf(l.website) || l.website)] : null)),
         h("div", { class: "scan-s" }, h("span", { class: "ic " + state[1] }, state[0]), en && en.scannedAt ? h("div", { class: "fine" }, ago(en.scannedAt)) : null)),
       ...body, h("div", { class: "actions" }, h("button", { type: "button", class: "sm primary", onclick: () => openCard(id) }, "Open full card"))));
   }
@@ -307,7 +348,7 @@ function renderList() {
     const soc = l.facebook || l.instagram || (en && en.socials && Object.keys(en.socials).length);
     box.append(h("button", { type: "button", class: "lead", onclick: () => openCard(id), "aria-label": `${l.name}, score ${s.total}, ${s.tier}` },
       h("span", { class: "badge " + s.tier }, s.total),
-      h("span", {}, h("span", { class: "nm" }, l.name), h("span", { class: "sb" }, [l.catLabel, l.city].filter(Boolean).join(" · ")),
+      h("span", {}, h("span", { class: "nm" }, l.name), h("span", { class: "sb" }, [l.catLabel, cityOf(l)].filter(Boolean).join(" · ")),
         h("span", { class: "why" }, s.flags[0] || s.trackLabel),
         h("span", { class: "icons" }, h("span", { class: "ic" + (ems.length ? "" : " off") }, "email"), h("span", { class: "ic" + (ph ? "" : " off") }, "phone"), h("span", { class: "ic" + (l.website || soc ? "" : " off") }, "web"),
           S.queue.has(id) ? h("span", { class: "ic st" }, "queued") : S.scan[id] === "loading" ? h("span", { class: "ic st" }, "scanning…") : S.scan[id] && S.scan[id].error ? h("span", { class: "ic st" }, "scan failed") : l.website && !en ? h("span", { class: "ic st" }, "not scanned") : null,
@@ -369,7 +410,7 @@ const tag = (t, cls) => h("span", { class: "tag" + (cls ? " " + cls : "") }, t);
 function drawSheet() {
   const id = S.open; if (!id || !S.leads[id] || S.mail) return;
   const l = S.leads[id], s = S.scores[id] || rescore(id), en = S.enrich[id], m = S.meta[id] || {}, ph = phoneOf(id), site = (en && (en.finalUrl || en.site)) || l.website || "";
-  const addr = [l.street, l.city, l.province, l.postcode].filter(Boolean).join(", ");
+  const addr = [l.street, cityOf(l), l.province, l.postcode].filter(Boolean).join(", ");
   const tabs = [["overview", "Overview"], ["contact", "Contact"], ["site", "Site check"], ["outreach", "Outreach"]];
   const body = { overview: tabOverview, contact: tabContact, site: tabSite, outreach: tabOutreach }[S.tab](id, l, s, en, m, site);
   const em = emailsOf(id), pan = $("sheet").querySelector(".panel"), keep = pan.scrollTop;
@@ -420,7 +461,7 @@ function tabContact(id, l, s, en, m, site) {
     ["Website", site ? link(site, hostOf(site) || site) : "None listed on the map (unconfirmed)"],
     ["Social", socials.length ? socials : "None found"],
     ["People", people.length ? people : "No names published"],
-    ["City", [l.city, provinceName(l.province) || l.province].filter(Boolean).join(", ") || "-"],
+    ["City", [cityOf(l), provinceName(l.province) || l.province].filter(Boolean).join(", ") || "-"],
     l.hours ? ["Hours", l.hours] : null,
   ])];
   if (!l.website) {

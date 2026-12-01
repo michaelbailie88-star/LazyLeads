@@ -24,8 +24,8 @@ export function buildEmail({ lead, enrich, scored, profile, reportUrl = "", pers
   const first = greetingName(enrich);
   const hello = first ? `Hi ${first},` : "Hi there,";
   const category = lc(lead.catLabel || "local").replace(/s$/, "");
-  const where = lead.city ? ` in ${lead.city}` : "";
-  const vars = { business: lead.name, city: lead.city || "your area", category, host: host || "your site", me: profile.name, mybiz: profile.business, first: first || "there" };
+  const exactCity = lead.city && !lead.cityNear ? lead.city : "", where = exactCity ? ` in ${exactCity}` : "";
+  const vars = { business: lead.name, city: exactCity || "your area", category, host: host || "your site", me: profile.name, mybiz: profile.business, first: first || "there" };
   const T = (s) => fill(s, vars);
   const addr = to || [...new Set([...(((enrich && enrich.emails) || []).map((e) => e.email)), lead.email].filter(Boolean))];
   const accent = hexOk(profile.accent) ? profile.accent : "#0b1020", onAccent = textOn(accent);
