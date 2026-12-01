@@ -125,8 +125,29 @@ async function checkSession(cred) {
   return j;
 }
 function showGate(msg) { $("main").classList.add("hidden"); $("gate").classList.remove("hidden"); S.session = null; drawScansLeft(); $("gateMsg").textContent = msg || ""; $("gateMsg").className = "msg" + (msg ? " err" : ""); }
+// Saved leads, scans, notes, do-not-contact list, consent log and profile belong to one account. Signing in as a
+// different account parks the previous account's data (kept, never deleted) and loads the new account's own.
+const ACCT_KEYS = ["leads", "enrich", "meta", "ids", "suppress", "log", "profile"];
+const ACCT_EMPTY = { leads: {}, enrich: {}, meta: {}, ids: [], suppress: [], log: [], profile: null };
+const acctId = (cred) => { let x = 5381; const t = `${cred.kind}:${cred.value}`; for (let i = 0; i < t.length; i++) x = ((x * 33) ^ t.charCodeAt(i)) >>> 0; return "a" + x.toString(36); };
+const hasData = (o) => ACCT_KEYS.some((k) => { const v = o[k]; return v && (Array.isArray(v) ? v.length : Object.keys(v).length); });
+function swapAccount(cred, owner, resume) {
+  const id = acctId(cred), cur = store.get("owner", null);
+  if (cur === id) return;
+  if (!cur && resume) { store.set("owner", id); return; } // data saved before accounts were tagged: stays with the account already signed in
+  const snap = {}; for (const k of ACCT_KEYS) snap[k] = S[k];
+  if (hasData(snap)) store.set("stash_" + (cur || "legacy"), snap);
+  let next = store.get("stash_" + id, null);
+  if (!next && owner && store.get("stash_legacy", null)) { next = store.get("stash_legacy", null); store.del("stash_legacy"); }
+  next = { ...ACCT_EMPTY, ...(next || {}) };
+  for (const k of ACCT_KEYS) { S[k] = next[k]; store.set(k, next[k]); }
+  store.del("stash_" + id); store.set("owner", id);
+  S.scores = {}; S.scan = {}; S.queue = new Set(); S.open = null; S.view = "biz"; $("results").classList.add("hidden");
+}
 async function enter(cred) {
+  const resume = cred === S.cred;
   S.session = await checkSession(cred); S.cred = cred; store.set("cred", cred);
+  swapAccount(cred, S.session.role === "owner", resume);
   $("gate").classList.add("hidden"); $("main").classList.remove("hidden"); drawScansLeft();
   if (!S.profile) { S.profile = isOwnerRole() ? ownerProfile() : emptyProfile(); store.set("profile", S.profile); if (!isOwnerRole()) openSettings(true); }
   rescoreAll(); if (S.ids.length) { $("results").classList.remove("hidden"); renderList(); }
