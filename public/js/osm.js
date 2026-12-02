@@ -1,5 +1,6 @@
 // Free, key-less search over OpenStreetMap: Nominatim (place lookup) + Overpass (businesses).
 // Both allow browser (CORS) requests, so searching costs nothing and needs no server.
+import { socialUrl } from "./presence.js";
 import { CATEGORIES, categoryById, provinceCode, provinceName, countryOf, regionName, regionCode } from "./categories.js";
 
 export const NOMINATIM = "https://nominatim.openstreetmap.org/search";
@@ -141,13 +142,18 @@ export function parseElements(elements, { cats = [], place, towns = [], cityFall
     const name = (t.name || "").trim();
     if (!name) continue;
     const lat = el.lat ?? (el.center && el.center.lat), lon = el.lon ?? (el.center && el.center.lon);
-    const website = normSite(t.website || t["contact:website"] || t.url);
+    let website = normSite(t.website || t["contact:website"] || t.url);
+    let facebook = normSocial(t["contact:facebook"] || t.facebook, "https://facebook.com/"), instagram = normSocial(t["contact:instagram"] || t.instagram, "https://instagram.com/");
+    // a "website" that is really their Facebook or Instagram page: they have no site of their own, only a social page
+    const wh = website ? new URL(website).hostname.replace(/^www\./, "") : "";
+    if (/(^|\.)(facebook|fb)\.com$/i.test(wh)) { facebook = facebook || socialUrl("facebook", website); website = ""; }
+    else if (/(^|\.)instagram\.com$/i.test(wh)) { instagram = instagram || socialUrl("instagram", website); website = ""; }
     const inf = inferCategory(t, cats);
     const lead = {
       id: `${String(el.type || "n")[0]}${el.id}`, name, catId: inf.id, catLabel: inf.label,
       lat: lat ?? null, lon: lon ?? null,
       website, phone: fmtPhone(t.phone || t["contact:phone"] || ""), email: first(t.email || t["contact:email"]).toLowerCase(),
-      facebook: normSocial(t["contact:facebook"] || t.facebook, "https://facebook.com/"), instagram: normSocial(t["contact:instagram"] || t.instagram, "https://instagram.com/"),
+      facebook, instagram,
       street: [t["addr:housenumber"], t["addr:street"]].filter(Boolean).join(" "), city: t["addr:city"] || (cityFallback && place && place.city) || "", cityNear: false,
       province: regionCode(t["addr:province"] || t["addr:state"] || "", (place && place.country) || "ca") || (place && place.province) || "", postcode: t["addr:postcode"] || "",
       country: (place && place.country) || "ca",

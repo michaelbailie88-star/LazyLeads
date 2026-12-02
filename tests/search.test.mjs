@@ -75,3 +75,12 @@ test("labels: results get a real business type, never 'Keyword match'", () => {
   assert.equal(l[0].catLabel, "Bakeries & pastry shops");
 });
 test("norm: stemming is safe", () => { assert.equal(norm("Bakeries"), "bakery"); assert.equal(norm("Glass"), "glass"); assert.equal(norm("Cafés & Bars"), "cafe and bar"); });
+
+import { parseElements as _pe } from "../public/js/osm.js";
+test("a Facebook or Instagram page listed as the website becomes a social link, not a website", () => {
+  const el = (id, tags) => ({ type: "node", id, lat: 43.5, lon: -80.2, tags: { name: "Biz " + id, shop: "bakery", ...tags } });
+  const [a, b, c] = ["https://www.facebook.com/bizone", "instagram.com/biztwo", "https://biz.ca"].map((w, i) => _pe([el(i + 1, { website: w })], { cats: [], place: null })[0]);
+  assert.equal(a.website, ""); assert.equal(a.facebook, "https://facebook.com/bizone");
+  assert.equal(b.website, ""); assert.equal(b.instagram, "https://instagram.com/biztwo");
+  assert.equal(c.website, "https://biz.ca/");
+});

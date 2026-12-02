@@ -75,6 +75,19 @@ export function idbBackend(account, idb = globalThis.indexedDB) {
   };
 }
 
+// ---- touches on every channel ---------------------------------------------------------------------------
+// A lead can be reached by email and by Facebook and Instagram messages. Each channel keeps its own count and its own follow-up gap, and the
+// lead's next follow-up is the earliest one still allowed. It's exhausted only when every channel used has reached its cap.
+export const NETWORKS = ["facebook", "instagram"];
+const channelsOf = (r) => [{ list: r.emails || [] }, ...NETWORKS.map((n) => ({ list: (r.social || []).filter((x) => x.network === n) }))].filter((c) => c.list.length);
+export function followOf(r) {
+  const fs = channelsOf(r).map((c) => followUpDate({ regionMode: r.regionMode, usTouches: r.usTouches, sentCount: c.list.length, lastSentAt: c.list[c.list.length - 1].at }));
+  if (!fs.length) return { at: null, exhausted: false, touched: false };
+  const open = fs.filter((f) => !f.exhausted && f.at);
+  return open.length ? { at: new Date(Math.min(...open.map((f) => f.at.getTime()))), exhausted: false, touched: true } : { at: null, exhausted: fs.every((f) => f.exhausted), touched: true };
+}
+export const touchCount = (r) => ((r && r.emails) || []).length + ((r && r.social) || []).length;
+
 // ---- the pipeline ---------------------------------------------------------------------------------------
 export function createPipeline(backend, { now = () => Date.now() } = {}) {
   const stamp = (rec, stage, at) => { if (rec.stage !== stage) { rec.history.push({ stage, at: iso(at) }); rec.stage = stage; } rec.stageAt = iso(at); };
@@ -100,11 +113,26 @@ export function createPipeline(backend, { now = () => Date.now() } = {}) {
     if (usTouches) r.usTouches = usTouches;
     r.emails.push({ at: iso(at), n: r.emails.length + 1 });
     if (r.stage === "Found" || r.stage === "Follow-Up Ready") stamp(r, "Email 1 Sent", at);
-    const f = followUpDate({ regionMode: r.regionMode, usTouches: r.usTouches, sentCount: r.emails.length, lastSentAt: iso(at) });
+    const f = followUpDate({ regionMode: r.regionMode, usTouches: r.usTouches, sentCount: r.emails.length, lastSentAt: iso(at) }), all = followOf(r);
     const live = r.stage === "Email 1 Sent";
-    r.nextFollowUpAt = live && f.at ? f.at.toISOString() : null;
-    r.exhausted = live && f.exhausted;
+    r.nextFollowUpAt = live && all.at ? all.at.toISOString() : null;
+    r.exhausted = live && all.exhausted;
     await backend.put(r); return { ok: true, rec: r, followUp: f };
+  }
+
+  // A Facebook or Instagram message went out (the user sent it from their own account). Same stage moves as an email.
+  async function socialSent(id, { network, at = now(), regionMode, usTouches, lead = null } = {}) {
+    if (!NETWORKS.includes(network)) throw new Error("Unknown network.");
+    let r = await backend.get(id);
+    if (!r) r = await upsertFound(lead || { id, name: "" }, { regionMode, usTouches });
+    if (r.outcome === "unsubscribed") return { ok: false, blocked: "unsubscribed", rec: r };
+    if (regionMode && MODES[regionMode]) r.regionMode = regionMode;
+    if (usTouches) r.usTouches = usTouches;
+    r.social = r.social || []; r.social.push({ at: iso(at), n: r.social.filter((x) => x.network === network).length + 1, network });
+    if (r.stage === "Found" || r.stage === "Follow-Up Ready") stamp(r, "Email 1 Sent", at);
+    const all = followOf(r), live = r.stage === "Email 1 Sent";
+    r.nextFollowUpAt = live && all.at ? all.at.toISOString() : null; r.exhausted = live && all.exhausted;
+    await backend.put(r); return { ok: true, rec: r };
   }
 
   // Promotes leads whose follow-up time has come. Call it whenever the pipeline is shown.
@@ -128,7 +156,7 @@ export function createPipeline(backend, { now = () => Date.now() } = {}) {
     if (r.outcome === "unsubscribed" && stage !== "Won/Closed") throw new Error("They unsubscribed. Don't email them again.");
     if (stage === "Won/Closed") return close(id, r.outcome || "lost", { at });
     r.outcome = null; stamp(r, stage, at);
-    if (stage === "Email 1 Sent" && r.emails.length) { const f = followUpDate({ regionMode: r.regionMode, usTouches: r.usTouches, sentCount: r.emails.length, lastSentAt: r.emails[r.emails.length - 1].at }); r.nextFollowUpAt = f.at ? f.at.toISOString() : null; r.exhausted = f.exhausted; }
+    if (stage === "Email 1 Sent" && touchCount(r)) { const f = followOf(r); r.nextFollowUpAt = f.at ? f.at.toISOString() : null; r.exhausted = f.exhausted; }
     else { r.nextFollowUpAt = null; r.exhausted = false; }
     await backend.put(r); return r;
   }
@@ -137,7 +165,7 @@ export function createPipeline(backend, { now = () => Date.now() } = {}) {
   const all = () => backend.all();
   async function byStage() { const out = Object.fromEntries(STAGES.map((s) => [s, []])); for (const r of await backend.all()) (out[r.stage] || (out[r.stage] = [])).push(r); for (const s of STAGES) out[s].sort((a, b) => (a.nextFollowUpAt || a.stageAt).localeCompare(b.nextFollowUpAt || b.stageAt)); return out; }
   async function counts() { const o = Object.fromEntries(STAGES.map((s) => [s, 0])); let won = 0, closed = 0; for (const r of await backend.all()) { o[r.stage] = (o[r.stage] || 0) + 1; if (r.stage === "Won/Closed") { closed++; if (r.outcome === "won") won++; } } return { ...o, total: Object.values(o).reduce((a, b) => a + b, 0), won, closed }; }
-  return { upsertFound, emailSent, refresh, replied, close, move, setNote, get: (id) => backend.get(id), all, byStage, counts, remove: (id) => backend.delete(id), clear: () => backend.clear() };
+  return { upsertFound, emailSent, socialSent, refresh, replied, close, move, setNote, get: (id) => backend.get(id), all, byStage, counts, remove: (id) => backend.delete(id), clear: () => backend.clear() };
 }
 
 // "Follow up with Joe's Plumbing today" / "in 3 days" / "2 days overdue", for the card.
@@ -145,7 +173,7 @@ export function dueText(rec, at = Date.now()) {
   if (!rec) return "";
   if (rec.stage === "Follow-Up Ready") { const d = Math.floor((at - Date.parse(rec.nextFollowUpAt || rec.stageAt)) / DAY); return d <= 0 ? "Follow-up ready today" : `Follow-up ready, ${d} day${d === 1 ? "" : "s"} waiting`; }
   if (rec.stage === "Email 1 Sent") {
-    if (rec.exhausted) return "All emails sent. Wait for a reply";
+    if (rec.exhausted) return rec.social && rec.social.length ? "All follow-ups used on the channels you tried. Wait for a reply" : "All emails sent. Wait for a reply";
     if (!rec.nextFollowUpAt) return "";
     const d = Math.ceil((Date.parse(rec.nextFollowUpAt) - at) / DAY); return d <= 0 ? "Follow-up ready today" : `Follow up in ${d} day${d === 1 ? "" : "s"}`;
   }

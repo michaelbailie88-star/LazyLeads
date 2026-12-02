@@ -20,13 +20,13 @@ export function presenceOf(lead, enrich) {
   const kind = web ? "site" : fb && ig ? "both" : fb ? "fb" : ig ? "ig" : "none";
   return { web, fb, ig, other, kind, group: web ? "site" : kind === "none" ? "none" : "social" };
 }
-export const PRESENCE_FILTERS = [["", "All"], ["nosite", "No website"], ["social", "No website, social only"], ["none", "Nothing online"], ["site", "Has a website"]];
-export function matchesPresence(p, f) { return !f || (f === "nosite" ? !p.web : f === "social" ? p.group === "social" : f === "none" ? p.group === "none" : f === "site" ? p.web : true); }
+export const PRESENCE_FILTERS = [["", "All"], ["nosite", "No website"], ["social", "No website, social only"], ["none", "Nothing online"], ["site", "Has a website"], ["find", "No Facebook or Instagram found yet"]];
+export function matchesPresence(p, f) { return !f || (f === "nosite" ? !p.web : f === "social" ? p.group === "social" : f === "none" ? p.group === "none" : f === "site" ? p.web : f === "find" ? !p.fb && !p.ig : true); }
 export function tally(list) {
-  const t = { total: 0, site: 0, nosite: 0, social: 0, none: 0, fb: 0, ig: 0, both: 0, fbOnly: 0, igOnly: 0, anyFb: 0, anyIg: 0 };
+  const t = { total: 0, site: 0, nosite: 0, social: 0, none: 0, fb: 0, ig: 0, both: 0, fbOnly: 0, igOnly: 0, anyFb: 0, anyIg: 0, find: 0 };
   for (const p of list) {
     t.total++; if (p.web) t.site++; else t.nosite++; if (p.group === "social") t.social++; if (p.group === "none") t.none++;
-    if (p.kind === "both") t.both++; if (p.kind === "fb") t.fbOnly++; if (p.kind === "ig") t.igOnly++; if (p.fb) t.anyFb++; if (p.ig) t.anyIg++;
+    if (p.kind === "both") t.both++; if (p.kind === "fb") t.fbOnly++; if (p.kind === "ig") t.igOnly++; if (!p.fb && !p.ig) t.find++; if (p.fb) t.anyFb++; if (p.ig) t.anyIg++;
   }
   return t;
 }

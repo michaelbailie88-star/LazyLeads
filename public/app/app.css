@@ -132,3 +132,5 @@ body{background:linear-gradient(180deg,#FFF8DC 0,var(--paper) 280px)}
 
 .tally{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.tchip{min-height:36px;font-size:.88rem;padding:.25em .8em;border:1.5px solid var(--line,#cfd8c5);border-radius:999px;background:#fff;color:inherit}.tchip b{margin-left:.2em}.tchip.on{background:var(--navy);color:#fff;border-color:var(--navy)}.tdet{flex-basis:100%;margin:0}
 .pasterow{display:flex;gap:6px;margin-top:6px}.pasterow input{flex:1;min-width:0}.fine.bad{color:#b3261e;font-weight:700}
+.dmrow{margin:8px 0}.dmrow .actions{margin-top:6px}
+.dmtext{font-weight:500}

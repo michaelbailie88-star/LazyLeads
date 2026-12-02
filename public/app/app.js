@@ -4,7 +4,8 @@ import { socialUrl, presenceOf, tally, matchesPresence, PRESENCE_FILTERS } from 
 import { geocode, overpassTiled, nominatimFallback, bigTowns, fetchTowns, parseElements, normName } from "../js/osm.js";
 import { scoreLead, markMultiLocation, hostOf, TIER_ORDER, siteFindings } from "../js/score.js";
 import { buildEmail, callScript, hindsitedLink } from "../js/email.js";
-import { composeOutreach, composeLinks } from "../js/email-composer.js";
+import { composeOutreach, composeLinks, proofFromAudit } from "../js/email-composer.js";
+import { buildSocialMessage, assessSocial, NETWORKS } from "../js/social-message.js";
 import { exportCsv as crmCsv, PRESETS as CSV_PRESETS } from "../js/crm-export.js";
 import { OFFERS, SWATCHES, emptyProfile, ownerProfile, profileProblems, effective, offerById } from "../js/profile.js";
 import { consentRecord, unsubscribeRecord, CONSENT_HEAD, consentRow, isSuppressed } from "../js/casl.js";
@@ -391,7 +392,7 @@ function drawTally() {
   box.replaceChildren(); if (!all.length) return;
   const chip = (label, n, val) => h("button", { type: "button", class: "tchip" + (cur === val ? " on" : ""), "aria-pressed": String(cur === val), onclick: () => { $("fPresence").value = cur === val ? "" : val; renderList(); } }, label + " ", h("b", {}, n));
   box.append(chip("No website", t.nosite, "nosite"), chip("Social only", t.social, "social"), chip("Nothing online", t.none, "none"), chip("Has website", t.site, "site"),
-    h("div", { class: "fine tdet" }, `Facebook pages ${t.anyFb} · Instagram ${t.anyIg} · no website but social: Facebook only ${t.fbOnly}, Instagram only ${t.igOnly}, both ${t.both}`));
+    h("div", { class: "fine tdet" }, `Facebook pages ${t.anyFb} · Instagram ${t.anyIg} · still to find ${t.find} · no website but social: Facebook only ${t.fbOnly}, Instagram only ${t.igOnly}, both ${t.both}`));
 }
 function renderList() {
   drawViews(); if (S.view === "scans") renderScans(); if (S.view === "pipe") renderPipeline();
@@ -406,7 +407,8 @@ function renderList() {
         h("span", { class: "why" }, s.flags[0] || s.trackLabel),
         h("span", { class: "icons" }, h("span", { class: "ic" + (ems.length ? "" : " off") }, "email"), h("span", { class: "ic" + (ph ? "" : " off") }, "phone"), h("span", { class: "ic" + (l.website || soc ? "" : " off") }, "web"),
           S.queue.has(id) ? h("span", { class: "ic st" }, "queued") : S.scan[id] === "loading" ? h("span", { class: "ic st" }, "scanning…") : S.scan[id] && S.scan[id].error ? h("span", { class: "ic st" }, "scan failed") : l.website && !en ? h("span", { class: "ic st" }, "not scanned") : null,
-          m.status && m.status !== "New" ? h("span", { class: "ic st" }, m.status) : null))));
+          m.status && m.status !== "New" ? h("span", { class: "ic st" }, m.status) : null,
+          m.social && m.social.facebook ? h("span", { class: "ic st" }, "Facebook sent") : null, m.social && m.social.instagram ? h("span", { class: "ic st" }, "Instagram sent") : null))));
   }
   if (!ids.length) box.append(h("p", { class: "fine" }, "Nothing matches these filters."));
 }
@@ -548,13 +550,25 @@ function tabContact(id, l, s, en, m, site) {
     const cb = h("input", { type: "checkbox" }); cb.checked = !!m.noSiteConfirmed; cb.addEventListener("change", () => { setMeta(id, { noSiteConfirmed: cb.checked }); drawSheet(); });
     const q = encodeURIComponent(`${l.name} ${l.city} ${l.province}`);
     out.push(h("div", { class: "sh-sec" }, h("h3", {}, "Do they really have no website?"), h("label", { class: "chk" }, cb, "I checked: no website of their own"),
-      h("div", { class: "actions" }, link("https://www.google.com/search?q=" + q, "Google them", { class: "btn sm" }), link("https://www.facebook.com/search/top?q=" + q, "Search Facebook", { class: "btn sm" }), link("https://www.google.com/search?q=" + encodeURIComponent(`site:instagram.com ${l.name} ${l.city}`), "Search Instagram", { class: "btn sm" })),
-      socialPaste(id)));
+      h("div", { class: "actions" }, link("https://www.google.com/search?q=" + q, "Google them", { class: "btn sm" }), link("https://www.facebook.com/search/top?q=" + q, "Search Facebook", { class: "btn sm" }))));
   }
+  out.push(socialFinder(id, l, en));
   out.push(h("div", { class: "actions" }, l.lat != null ? link(`https://www.openstreetmap.org/?mlat=${l.lat}&mlon=${l.lon}#map=17/${l.lat}/${l.lon}`, "Open map", { class: "btn sm" }) : null,
     h("button", { type: "button", class: "sm danger", onclick: () => neverContact(id) }, "Never contact"),
     h("button", { type: "button", class: "sm danger", onclick: () => unsubscribed(id) }, "They asked to unsubscribe")));
   return out;
+}
+// Every business: what we already have for Facebook and Instagram, one-click searches for what's missing, and a place to paste what you find.
+function socialFinder(id, l, en) {
+  const pres = presenceOf(l, en), q = [l.name, l.city, l.province].filter(Boolean).join(" ");
+  const have = [["Facebook", pres.fb], ["Instagram", pres.ig]].filter(([, u]) => u).map(([n, u]) => h("div", {}, h("b", {}, n + ": "), link(u, u.replace("https://", ""))));
+  const miss = !pres.fb || !pres.ig;
+  return h("div", { class: "sh-sec" }, h("h3", {}, "Facebook and Instagram pages"),
+    ...(have.length ? have : [h("p", { class: "fine" }, "None found yet. LazyLeads only knows the pages that are listed on the map or on their website.")]),
+    miss ? h("div", { class: "actions" },
+      !pres.fb ? link("https://www.google.com/search?q=" + encodeURIComponent(`${q} facebook`), "Find on Facebook", { class: "btn sm" }) : null,
+      !pres.ig ? link("https://www.google.com/search?q=" + encodeURIComponent(`site:instagram.com ${q}`), "Find on Instagram", { class: "btn sm" }) : null) : null,
+    socialPaste(id));
 }
 // Paste a Facebook or Instagram page you found; saved on the lead so it counts in the tally and feeds the messages.
 function socialPaste(id) {
@@ -566,7 +580,7 @@ function socialPaste(id) {
       const u = socialUrl(kind, inp.value); if (!u) { msg.textContent = `That doesn't look like a ${label} page. Paste the page link (${kind}.com/theirname) or their @handle.`; msg.classList.add("bad"); return; }
       l[kind] = u; inp.value = u; save_();
     } }, "Save");
-    const save_ = () => { save(); msg.classList.remove("bad"); msg.textContent = l[kind] ? `${label} saved.` : `${label} removed.`; renderList(); };
+    const save_ = () => { save(); renderList(); toast(l[kind] ? `${label} page saved.` : `${label} page removed.`); drawSheet(); };
     return h("div", { class: "pasterow" }, inp, btn);
   };
   return h("div", {}, row("facebook", "Facebook"), row("instagram", "Instagram"), msg);
@@ -615,6 +629,7 @@ function tabOutreach(id, l, s, en, m) {
       a.checks.filter((c) => c.level !== "info").map((c) => h("div", { class: "warn " + (c.level === "block" ? "block" : c.level === "ok" ? "ok" : "") }, c.text)),
       h("div", { class: "actions" }, h("button", { type: "button", class: "primary", disabled: !a.allowed, onclick: () => openMail(id, e) }, "Write email"))));
   }
+  out.push(dmSection(id, l, en, m));
   const eff = effectiveMode({ profile: profile(), lead: l }), pol = policyFor(eff.mode, profile());
   out.push(h("p", { class: "fine" }, `${eff.law} rules built in. ${eff.why} Only published addresses, address and opt-out line in every email. Up to ${pol.maxTouches} emails each, ${pol.gapsDays.join(", ")} days apart: that limit is LazyLeads' own policy, not the law's. You're responsible for what you send.`));
   const ph = phoneOf(id);
@@ -645,7 +660,8 @@ async function syncPipeline() {
     let rec = await p.get(id);
     if (!rec) {
       rec = await p.upsertFound({ id, name: l.name }, rules);
-      if (want === "Emailed") for (let n = 0; n < Math.max(1, Number(m.emailCount) || 1); n++) await p.emailSent(id, { at: Date.parse(m.emailedAt) || Date.now(), ...rules, lead: { id, name: l.name } });
+      if (want === "Emailed" && !Number(m.emailCount) && m.social) { for (const net of ["facebook", "instagram"]) for (let n = 0; n < ((m.social[net] || {}).count || 0); n++) await p.socialSent(id, { network: net, at: Date.parse((m.social[net] || {}).at) || Date.now(), ...rules, lead: { id, name: l.name } }); }
+      else if (want === "Emailed") for (let n = 0; n < Math.max(1, Number(m.emailCount) || 1); n++) await p.emailSent(id, { at: Date.parse(m.emailedAt) || Date.now(), ...rules, lead: { id, name: l.name } });
       rec = await p.get(id);
     }
     if (l.name && rec.name !== l.name) await p.upsertFound({ id, name: l.name }, rules);
@@ -654,7 +670,7 @@ async function syncPipeline() {
     else if (want === "Won") await p.close(id, "won");
     else if (want === "Not interested") await p.close(id, "lost");
     else if (want === "Unsubscribed") await p.close(id, "unsubscribed");
-    else if (want === "Emailed") { if (rec.outcome === "unsubscribed") continue; if (rec.emails.length) await p.move(id, "Email 1 Sent"); else await p.emailSent(id, { ...rules, lead: { id, name: l.name } }); }
+    else if (want === "Emailed") { if (rec.outcome === "unsubscribed") continue; if (rec.emails.length || (rec.social || []).length) await p.move(id, "Email 1 Sent"); else await p.emailSent(id, { ...rules, lead: { id, name: l.name } }); }
     else if (want === "New" && rec.outcome !== "unsubscribed") await p.move(id, "Found");
   }
 }
@@ -683,7 +699,7 @@ async function renderPipeline() {
   const cols = STAGES.map((g) => h("section", { class: "pcol", "aria-label": g },
     h("h3", {}, g, h("b", {}, by[g].length)),
     ...(by[g].length ? by[g].map((r) => pipeCard(r, g)) : [h("p", { class: "fine pempty" }, g === "Found" ? "Open a business and press Add to pipeline." : "Nothing here.")])));
-  box.replaceChildren(...(total ? [] : [h("p", { class: "fine" }, "Your pipeline is empty. Emailing a business or changing its status puts it here automatically. Follow-up dates follow your region's rules.")]), h("div", { class: "pgrid" }, ...cols));
+  box.replaceChildren(...(total ? [] : [h("p", { class: "fine" }, "Your pipeline is empty. Emailing or messaging a business, or changing its status, puts it here automatically. Follow-up dates follow your region's rules.")]), h("div", { class: "pgrid" }, ...cols));
 }
 function pipeCard(r, g) {
   const live = !!S.leads[r.id], due = dueText(r), closed = g === "Won/Closed";
@@ -694,15 +710,18 @@ function pipeCard(r, g) {
   note.addEventListener("change", () => pipeAct(r.id, (p) => p.setNote(r.id, note.value)));
   const emailBtn = (label) => h("button", { type: "button", class: "sm lime", disabled: !live || !emailsOf(r.id).length, title: !live ? "This business was removed from your saved list" : !emailsOf(r.id).length ? "No published email" : "", onclick: () => openMail(r.id) }, label);
   const btn = (label, fn, cls = "") => h("button", { type: "button", class: "sm " + cls, onclick: fn }, label);
-  const acts = g === "Found" ? [emailBtn("Write email")]
+  const pres = live ? presenceOf(S.leads[r.id], S.enrich[r.id]) : { fb: "", ig: "" };
+  const dmBtn = (n, follow) => { const url = n === "facebook" ? pres.fb : pres.ig; return url ? h("button", { type: "button", class: "sm lime", onclick: () => openDm(r.id, n) }, `${follow ? "Follow up on" : "Message on"} ${NETWORKS[n].label}`) : null; };
+  const acts = g === "Found" ? [emailBtn("Write email"), dmBtn("facebook"), dmBtn("instagram")]
     : g === "Email 1 Sent" ? [btn("They replied", () => pipeAct(r.id, (p) => p.replied(r.id)))]
-    : g === "Follow-Up Ready" ? [emailBtn("Write follow-up"), btn("They replied", () => pipeAct(r.id, (p) => p.replied(r.id)))]
+    : g === "Follow-Up Ready" ? [emailBtn("Write follow-up"), dmBtn("facebook", true), dmBtn("instagram", true), btn("They replied", () => pipeAct(r.id, (p) => p.replied(r.id)))]
     : g === "Replied" ? [btn("Won", () => pipeAct(r.id, (p) => p.close(r.id, "won")), "lime"), btn("Not interested", () => pipeAct(r.id, (p) => p.close(r.id, "lost")))]
     : [];
   const out = closed ? (r.outcome === "won" ? "Won" : r.outcome === "unsubscribed" ? "Unsubscribed. Never email again" : "Not interested") : "";
-  const sent = r.emails.length ? `${r.emails.length} email${r.emails.length === 1 ? "" : "s"} sent` : "";
+  const cnt = (n) => (r.social || []).filter((x) => x.network === n).length;
+  const sent = [r.emails.length ? `${r.emails.length} email${r.emails.length === 1 ? "" : "s"}` : "", cnt("facebook") ? `${cnt("facebook")} Facebook` : "", cnt("instagram") ? `${cnt("instagram")} Instagram` : ""].filter(Boolean).join(", ");
   return h("article", { class: "pcard" + (g === "Follow-Up Ready" ? " due" : "") }, h("div", { class: "pnm" }, nameEl),
-    due || out || sent ? h("div", { class: "pdue" }, [out || due, out ? "" : sent].filter(Boolean).join(" · ")) : null,
+    due || out || sent ? h("div", { class: "pdue" }, [out || due, out ? "" : sent && sent + " sent"].filter(Boolean).join(" · ")) : null,
     h("div", { class: "pacts" }, ...acts), note, r.outcome === "unsubscribed" ? null : mv);
 }
 
@@ -786,6 +805,73 @@ function markSent() {
   S.meta[id] = { ...m, status: "Emailed", emailCount: (m.emailCount || 0) + 1, emailedAt: new Date().toISOString() };
   pq(async () => { const p = getPipe(); if (!p) return; const rec = await p.get(id), want = Number((S.meta[id] || {}).emailCount) || 1; if (!rec || rec.emails.length < want) { const r = await p.emailSent(id, { ...rulesOf(id), lead: { id, name: l.name } }); if (!r.ok && r.blocked) toast("They unsubscribed. Don't email them again."); } await syncPipeline(); await countPipe(); }).then(() => { if (S.view === "pipe") renderList(); }).catch(() => {});
   save(); rescore(id); renderList(); S.mail = null; drawSheet(); toast(`Logged. ${sentToday()} sent today.`);
+}
+
+// ---------- Facebook / Instagram messages: written here, sent by you from your own account (nothing is sent for you)
+const dmAssess = (id, network) => assessSocial({ lead: S.leads[id], enrich: S.enrich[id], profile: profile(), meta: S.meta[id] || {}, suppress: S.suppress, targets: [targetOf(id), ...emailsOf(id)], network, policy: policyFor(effectiveMode({ profile: profile(), lead: S.leads[id] }).mode, profile()) });
+function dmSection(id, l, en, m) {
+  const pres = presenceOf(l, en);
+  const rows = ["facebook", "instagram"].map((n) => {
+    const url = n === "facebook" ? pres.fb : pres.ig, lab = NETWORKS[n].label, sent = m.social && m.social[n];
+    return h("div", { class: "dmrow" }, h("b", {}, lab), " ", url ? link(url, url.replace("https://", "")) : h("span", { class: "fine" }, "no page saved"), sent ? [" ", tag(`Sent ${sent.count}`, "")] : null,
+      url ? h("div", { class: "actions" }, h("button", { type: "button", class: "primary", onclick: () => openDm(id, n) }, `Write ${lab} message`)) : null);
+  });
+  return h("div", { class: "sh-sec" }, h("h3", {}, "Facebook and Instagram"), ...rows,
+    !pres.fb && !pres.ig ? h("p", { class: "fine" }, "No page saved yet. Use the search buttons on the Contact tab and paste what you find.") : null,
+    h("p", { class: "fine" }, "LazyLeads writes the message and opens their page. You paste and send it from your own account. Nothing is sent for you."));
+}
+function openDm(id, network) { S.open = id; S.mail = { id, dm: network, personal: "", mode: "short", text: null }; openSheet(); drawDm(); }
+const dmBuild = (c) => buildSocialMessage({ lead: S.leads[c.id], enrich: S.enrich[c.id] || null, profile: profile(), network: c.dm, personalLine: c.personal, proof: proofFromAudit(S.audit[c.id] || null) });
+function drawDm() {
+  const c = S.mail, id = c.id, l = S.leads[id], lab = NETWORKS[c.dm].label, r = dmBuild(c); c.r = r;
+  const a = dmAssess(id, c.dm); c.a = a;
+  const body = () => (c.mode === "full" ? r.full : r.short);
+  if (c.text == null) c.text = body();
+  const ta = h("textarea", { rows: 14, class: "dmtext", "aria-label": `${lab} message` }); ta.value = c.text;
+  const count = h("div", { class: "fine" }), gated = [];
+  const upd = () => { const n = ta.value.length, lim = r.limit; count.textContent = `${n} characters` + (n > lim ? `. Over ${lab}'s ${lim}-character limit: use the short version or trim it.` : ` of ${lim}.`); count.classList.toggle("bad", n > lim); };
+  ta.addEventListener("input", () => { c.text = ta.value; upd(); });
+  const modeBtn = (mode, label) => h("button", { type: "button", class: "sm" + (c.mode === mode ? " primary" : ""), "aria-pressed": String(c.mode === mode), onclick: () => { c.mode = mode; c.text = null; drawDm(); } }, label);
+  const per = h("textarea", { rows: 2, placeholder: "Optional: one personal line, e.g. “Loved the new patio photos.”" }); per.value = c.personal;
+  per.addEventListener("change", () => { c.personal = per.value; c.text = null; drawDm(); });
+  const gate = (b) => { gated.push(b); return b; };
+  const checks = a.checks.map((y) => h("div", { class: "warn " + (y.level === "block" ? "block" : "") }, y.text));
+  $("sheetBody").replaceChildren(
+    h("div", { class: "sh-head" }, h("div", {}), h("div", {}, h("h2", { id: "sheetTitle" }, `${lab} message to ${l.name}`), h("div", { class: "fine" }, "Review, copy, then paste it into their page's messages")), h("button", { class: "x", type: "button", "aria-label": "Close", onclick: closeSheet }, "✕")),
+    h("div", { class: "tp" }, ...checks,
+      h("div", { class: "actions" }, modeBtn("short", "Short first message"), modeBtn("full", "Full message with my work")),
+      h("label", {}, "Your personal line", per), h("label", {}, "Message (edit it if you like)", ta), count,
+      c.dm === "instagram" ? h("p", { class: "fine" }, "Instagram sends a first message to people who don't follow you as a message request, and it can hold messages with links. The short one has no links on purpose.") : null,
+      h("p", { class: "fine" }, "Why they're getting it: " + r.reason),
+      h("div", { class: "actions" },
+        gate(h("button", { type: "button", class: "primary", disabled: !a.allowed, onclick: copyDm }, "Copy message")),
+        gate(h("button", { type: "button", disabled: !a.allowed, onclick: () => { window.open(r.openUrl, "_blank", "noopener"); } }, c.dm === "facebook" ? "Open Messenger" : "Open Instagram page")),
+        gate(h("button", { type: "button", class: "lime", disabled: !a.allowed, onclick: markDmSent }, "I sent it")),
+        h("button", { type: "button", class: "ghost", onclick: stopDm }, "They asked me to stop"),
+        h("button", { type: "button", class: "ghost", onclick: () => { S.mail = null; drawSheet(); } }, "Back"))));
+  upd(); $("sheetBody").querySelector(".x").focus({ preventScroll: true });
+}
+async function copyDm() {
+  const c = S.mail; if (!c || !c.a || !c.a.allowed) return;
+  try { await navigator.clipboard.writeText(c.text); toast("Copied. Paste it into their messages."); } catch { toast("Copy blocked by the browser. Select the text and copy it."); }
+}
+function markDmSent() {
+  const c = S.mail, id = c.id, l = S.leads[id], m = S.meta[id] || {}, n = c.dm; if (!c.a.allowed) return;
+  const prev = (m.social && m.social[n]) || { count: 0 };
+  S.log.push({ type: "social", network: n, email: "", business: l.name, basis: `Public ${NETWORKS[n].label} business page`, sourceUrl: c.r.profileUrl, sentAt: new Date().toISOString(), subject: "", sender: `${profile().name}, ${profile().business}`, address: profile().address, law: effectiveMode({ profile: profile(), lead: l }).law, country: (l.country || "ca").toUpperCase() });
+  S.meta[id] = { ...m, social: { ...(m.social || {}), [n]: { count: prev.count + 1, at: new Date().toISOString() } } };
+  if (normStatus(m.status) === "New") S.meta[id].status = "Emailed"; // any outreach counts as contacted, so the status list and pipeline agree
+  const want = S.meta[id].social[n].count;
+  pq(async () => { const p = getPipe(); if (!p) return; const rec = await p.get(id); if (!rec || (rec.social || []).filter((x) => x.network === n).length < want) { const r = await p.socialSent(id, { network: n, ...rulesOf(id), lead: { id, name: l.name } }); if (!r.ok && r.blocked) toast("They unsubscribed, so this isn't in your pipeline."); } })
+    .catch(() => {}).then(() => countPipe()).then(() => { if (S.view === "pipe") renderList(); });
+  save(); rescore(id); renderList(); S.mail = null; drawSheet(); toast(`Logged. ${NETWORKS[n].label} message ${prev.count + 1} sent.`);
+}
+function stopDm() {
+  const c = S.mail, id = c.id, l = S.leads[id], url = c.r.profileUrl;
+  if (url && !S.suppress.includes(url.toLowerCase())) S.suppress.push(url.toLowerCase());
+  S.log.push(unsubscribeRecord({ lead: l, email: "", law: effectiveMode({ profile: profile(), lead: l }).law, honourBy: optOutDeadline().toISOString().slice(0, 10) }));
+  S.meta[id] = { ...(S.meta[id] || {}), status: "Unsubscribed" };
+  save(); rescoreAll(); renderList(); S.mail = null; drawSheet(); toast("Done. You won't be offered to message them again."); pipeSync().then(() => { if (S.view === "pipe") renderList(); });
 }
 
 // ---------- settings + sender profile (with live preview)

@@ -31,6 +31,10 @@ test("tally and filters agree", () => {
   const ps = [{ website: "https://a.ca" }, { facebook: "https://facebook.com/b" }, { instagram: "https://instagram.com/c" }, { facebook: "https://facebook.com/d", instagram: "https://instagram.com/d" }, {}, {}].map((l) => presenceOf(l));
   const t = tally(ps);
   assert.deepEqual([t.total, t.site, t.nosite, t.social, t.none, t.fbOnly, t.igOnly, t.both, t.anyFb, t.anyIg], [6, 1, 5, 3, 2, 1, 1, 1, 2, 2]);
-  for (const [f, n] of [["", 6], ["nosite", 5], ["social", 3], ["none", 2], ["site", 1]]) assert.equal(ps.filter((p) => matchesPresence(p, f)).length, n, f);
+  for (const [f, n] of [["", 6], ["nosite", 5], ["social", 3], ["none", 2], ["site", 1], ["find", 3]]) assert.equal(ps.filter((p) => matchesPresence(p, f)).length, n, f);
   assert.equal(t.site + t.social + t.none, t.total);
+});
+test("'find' filter and tally count businesses with no Facebook or Instagram yet, including ones with a website", () => {
+  const ps = [{ website: "https://a.ca" }, { website: "https://b.ca", facebook: "https://facebook.com/b" }, {}].map((l) => presenceOf(l));
+  assert.equal(tally(ps).find, 2); assert.equal(ps.filter((p) => matchesPresence(p, "find")).length, 2);
 });
