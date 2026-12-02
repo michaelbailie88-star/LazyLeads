@@ -259,13 +259,15 @@ export function searchBox({ place, scope = {} }) {
   }
   const [s, n, w, e] = place.bbox; return [s, w, n, e];
 }
-export async function overpassTiled({ place, plan, scope = {}, limit = 3000 }, { onProgress, fetcher = fetch, concurrency = 5, endpoints = OVERPASS, attemptMs = 18000, hedgeMs = 5000, deadlineMs = 75000, signal, cellKm = 14, maxDepth = 4 } = {}) {
+export async function overpassTiled({ place, plan, scope = {}, limit = 3000 }, { onProgress, fetcher = fetch, concurrency = 5, endpoints = OVERPASS, attemptMs = 18000, hedgeMs = 5000, deadlineMs = 75000, signal, cellKm = 14, maxDepth = 4, seeds = [], seedKm = 12 } = {}) {
   const mode = scope.mode === "around" || !place.area ? "around" : "area";
   const R = Math.min(60, Math.max(2, scope.radiusKm || 12)), keep = (el) => { if (mode !== "around") return true; const la = el.lat ?? (el.center && el.center.lat), lo = el.lon ?? (el.center && el.center.lon); return la == null || lo == null || dist(place.lat, place.lon, la, lo) <= R * 1.02; };
   const head = mode === "area" ? `area(${place.area})->.a;\n` : "", areaF = mode === "area" ? "(area.a)" : "";
   const make = (b) => { const { lines } = queryParts({ place, plan, scope, limit, S: `${areaF}(${b.map((x) => x.toFixed(5)).join(",")})` }); return `[out:json][timeout:15];\n${head}(\n  ${lines.join("\n  ")}\n);\nout center tags ${limit};`; };
   const full = searchBox({ place, scope });
   const queue = (mode === "around" && R <= cellKm / 2 ? [full] : gridTiles(full, cellKm)).filter((b) => mode !== "around" || dist(place.lat, place.lon, Math.min(Math.max(place.lat, b[0]), b[2]), Math.min(Math.max(place.lon, b[1]), b[3])) <= R).map((b) => ({ b, d: 0 }));
+  // Wide searches: the biggest towns are searched first as small boxes, so the best businesses show up early and a time limit cuts off the empty countryside, not the cities.
+  if (mode === "area" && seeds.length) queue.unshift(...seeds.map((t) => ({ b: [t.lat - seedKm * KM_LAT, t.lon - seedKm * kmLon(t.lat), t.lat + seedKm * KM_LAT, t.lon + seedKm * kmLon(t.lat)], d: Math.max(0, maxDepth - 2) })));
   const seen = new Map(); let failed = 0, ok = 0, idx = 0, active = 0, stopped = false, lastErr;
   const live = new Set(), one = makePiece({ fetcher, endpoints, attemptMs, hedgeMs, live });
   const stop = () => { if (stopped) return; stopped = true; for (const f of [...live]) f(null); };
@@ -293,14 +295,75 @@ export async function overpassTiled({ place, plan, scope = {}, limit = 3000 }, {
   return { elements: [...seen.values()], failed, partial: stopped || queue.length > 0 };
 }
 
+// ---- Backup source ----------------------------------------------------------------------------------------------
+// When the Overpass servers are down or hung, a search used to come back empty. Nominatim (the place lookup, on separate
+// servers) can also find businesses by type inside a box. It returns at most 40 per request and is rate limited (one request a
+// second), so the list is shorter, but it is never empty while the businesses exist on the map. Used only after Overpass fails.
+const NON_BUSINESS = new Set(["place", "boundary", "highway", "natural", "landuse", "waterway", "railway", "route", "man_made", "building", "aeroway", "historic"]);
+export function fallbackTerms(plan, max = 10) {
+  const out = [];
+  const add = (t) => { t = String(t || "").toLowerCase().replace(/_/g, " ").trim(); if (t && t.length <= 40 && !out.includes(t)) out.push(t); };
+  for (const id of (plan && plan.cats) || []) {
+    const c = categoryById(id); if (!c) continue;
+    for (const [, v] of c.tags || []) add(v);
+    if (!(c.tags || []).length) add(String(c.label).split(/[\/&,]/)[0]);
+  }
+  for (const t of (plan && plan.terms) || []) add(t);
+  if (!out.length) ["restaurant", "cafe", "salon", "dentist", "contractor", "shop", "plumber", "auto repair"].forEach(add);
+  return out.slice(0, max);
+}
+export function poiUrl(term, box) {
+  const [s, w, n, e] = box;
+  return NOMINATIM + "?" + new URLSearchParams({ q: term, format: "jsonv2", limit: "40", addressdetails: "1", extratags: "1", bounded: "1", viewbox: `${w},${n},${e},${s}` }).toString();
+}
+// A Nominatim hit shaped like an Overpass element, so the normal parser handles both the same way.
+export function poiToElement(it) {
+  if (!it || NON_BUSINESS.has(it.category)) return null;
+  const a = it.address || {}, tags = { ...(it.extratags || {}) };
+  const name = String(it.name || "").trim(); if (!name) return null;
+  tags.name = name; if (it.category && it.type) tags[it.category] = it.type;
+  const set = (k, v) => { if (v && !tags[k]) tags[k] = v; };
+  set("addr:housenumber", a.house_number); set("addr:street", a.road); set("addr:city", a.city || a.town || a.village || a.hamlet || a.municipality);
+  set("addr:postcode", a.postcode); set("addr:state", a.state);
+  const lat = Number(it.lat), lon = Number(it.lon); if (!Number.isFinite(lat) || !Number.isFinite(lon) || !it.osm_id) return null;
+  return { type: it.osm_type || "node", id: it.osm_id, lat, lon, tags };
+}
+export async function nominatimFallback({ place, plan, scope = {} }, { fetcher = fetch, onProgress, signal, spacingMs = 1100, deadlineMs = 30000, maxRequests = 24 } = {}) {
+  const box = searchBox({ place, scope }), [s0, w0, n0, e0] = box, span = Math.max(n0 - s0, e0 - w0), g = span > 3 ? 3 : span > 0.8 ? 2 : 1;
+  const cells = []; for (let i = 0; i < g; i++) for (let j = 0; j < g; j++) cells.push([s0 + ((n0 - s0) * i) / g, w0 + ((e0 - w0) * j) / g, s0 + ((n0 - s0) * (i + 1)) / g, w0 + ((e0 - w0) * (j + 1)) / g]);
+  const jobs = []; for (const t of fallbackTerms(plan)) for (const c of cells) jobs.push({ t, c }); jobs.length = Math.min(jobs.length, maxRequests);
+  const mode = scope.mode === "around" || !place.area ? "around" : "area", R = Math.min(60, Math.max(2, scope.radiusKm || 12));
+  const keep = (el) => mode !== "around" || dist(place.lat, place.lon, el.lat, el.lon) <= R * 1.02;
+  const seen = new Map(), t0 = Date.now(); let requests = 0, failed = 0;
+  for (const job of jobs) {
+    if ((signal && signal.aborted) || Date.now() - t0 > deadlineMs) break;
+    if (requests && spacingMs) await new Promise((r) => setTimeout(r, spacingMs));
+    if ((signal && signal.aborted) || Date.now() - t0 > deadlineMs) break;
+    requests++;
+    try {
+      const r = await fetcher(poiUrl(job.t, job.c), { headers: { accept: "application/json" }, signal });
+      if (!r.ok) { failed++; if (r.status === 429 || r.status >= 500) break; continue; }
+      for (const it of await r.json()) { const el = poiToElement(it); if (el && keep(el)) seen.set(el.type + el.id, el); }
+      if (onProgress && seen.size) onProgress([...seen.values()]);
+    } catch (e) { if (e && e.name === "AbortError") break; failed++; }
+  }
+  return { elements: [...seen.values()], requests, failed, partial: requests < jobs.length };
+}
+
 // Named places around a search, used to say which town a business is in when its map entry has no addr:city.
 // Returns [{name, lat, lon}], or [] if the map servers don't answer in time (the town is then left blank, never guessed).
-export async function fetchTowns({ place, scope = {}, wide = false }, { fetcher = fetch, endpoints = OVERPASS, attemptMs = 15000, hedgeMs = 4000, signal } = {}) {
+export async function fetchTowns({ place, scope = {}, wide = false }, { fetcher = fetch, endpoints = OVERPASS, attemptMs = 15000, hedgeMs = 4000, signal, rich = false } = {}) {
   const kinds = wide && !place.province ? "city|town" : "city|town|village";
   const [s, w, n, e] = searchBox({ place, scope }), pad = 0.1;
   const q = `[out:json][timeout:20];\nnode["place"~"^(${kinds})$"]["name"](${(s - pad).toFixed(4)},${(w - pad).toFixed(4)},${(n + pad).toFixed(4)},${(e + pad).toFixed(4)});\nout;`;
   const live = new Set(), one = makePiece({ fetcher, endpoints, attemptMs, hedgeMs, live });
   if (signal) { if (signal.aborted) return []; signal.addEventListener("abort", () => { for (const f of [...live]) f(null); }, { once: true }); }
   const r = await one(q, 0);
-  return r && r.els ? r.els.filter((x) => x.tags && x.tags.name && x.lat != null).map((x) => ({ name: x.tags.name, lat: x.lat, lon: x.lon })) : [];
+  return r && r.els ? r.els.filter((x) => x.tags && x.tags.name && x.lat != null).map((x) => ({ name: x.tags.name, lat: x.lat, lon: x.lon, ...(rich ? { kind: x.tags.place, pop: Number(String(x.tags.population || "").replace(/\D/g, "")) || 0 } : {}) })) : [];
+}
+
+// Largest places first: cities, then towns, then villages; within a kind, by population when the map has it.
+export function bigTowns(towns, n = 12) {
+  const rank = { city: 0, town: 1, village: 2 };
+  return [...(towns || [])].sort((a, b) => (rank[a.kind] ?? 3) - (rank[b.kind] ?? 3) || (b.pop || 0) - (a.pop || 0)).slice(0, n);
 }

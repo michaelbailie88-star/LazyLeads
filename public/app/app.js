@@ -1,6 +1,6 @@
 import { CATEGORIES, CATEGORY_GROUPS, categoryById, COUNTRIES, countryOf, regionName } from "../js/categories.js";
 import { resolve, related } from "../js/intent.js";
-import { geocode, overpassTiled, fetchTowns, parseElements, normName } from "../js/osm.js";
+import { geocode, overpassTiled, nominatimFallback, bigTowns, fetchTowns, parseElements, normName } from "../js/osm.js";
 import { scoreLead, markMultiLocation, hostOf, TIER_ORDER, siteFindings } from "../js/score.js";
 import { buildEmail, callScript, hindsitedLink } from "../js/email.js";
 import { composeOutreach, composeLinks } from "../js/email-composer.js";
@@ -268,31 +268,48 @@ async function runSearch(placeIdx = 0) {
     else if (placeIdx === 0 || !S.places.length) S.places = await geocode(where, "", fetch, country);
     const place = S.places[placeIdx];
     if (!wide && place.province && [...$("province").options].some((o) => o.value === place.province)) $("province").value = place.province; // associated, not a filter
+    // Last good result for this exact search: shown at once, so a slow or down map server never leaves a blank page
+    const ck = searchFp(S.places[0] || place, plan, wide, province) + "|" + sc, cacheAll = store.get("sc", {}) || {};
+    const oldIds = ((cacheAll[ck] && cacheAll[ck].ids) || []).filter((id) => S.leads[id]); let keepOld = oldIds.length > 0;
+    if (oldIds.length) { S.ids = oldIds.slice(); $("results").classList.remove("hidden"); renderList(); }
     const t0 = Date.now(); let found = 0;
     const tick = () => say(`Searching ${place.label} for ${plan.label.toLowerCase()}… ${found} business${found === 1 ? "" : "es"} found so far · ${Math.round((Date.now() - t0) / 1000)}s of ${limitSec(wide, sc)}s max`);
     tick(); const timer = setInterval(tick, 500);
     const stopCtl = new AbortController(); const cityFallback = !wide && scope.mode === "area"; let towns = [];
-    const townsP = cityFallback ? Promise.resolve([]) : fetchTowns({ place, scope, wide }, { signal: stopCtl.signal }).then((t) => { towns = t; return t; }).catch(() => []);
+    const townsP = cityFallback ? Promise.resolve([]) : fetchTowns({ place, scope, wide }, { signal: stopCtl.signal, rich: true }).then((t) => { towns = t; return t; }).catch(() => []);
     // (the town is always re-worked out each search, so an old wrong one can't stick)
     const apply = (els) => {
       const ls = markMultiLocation(parseElements(els, { cats: plan.cats, place, towns, cityFallback })), fresh = [];
       for (const l of ls) { const old = S.leads[l.id]; S.leads[l.id] = old ? { ...l, ...Object.fromEntries(Object.entries(old).filter(([, v]) => v)), multi: l.multi, city: l.city, cityNear: l.cityNear } : l; fresh.push(l.id); }
+      if (keepOld) for (const id of oldIds) if (!fresh.includes(id)) fresh.push(id);
       S.ids = fresh; rescoreAll(); $("results").classList.remove("hidden"); renderList(); return ls;
     };
     const stopBtn = $("btnShow"); stopBtn.classList.remove("hidden"); let byUser = false; stopBtn.onclick = () => { byUser = true; stopCtl.abort(); };
-    let res, lastDraw = 0;
+    let res, lastDraw = 0, backup = false, seeds = [];
+    if (wide && !cityFallback) { await Promise.race([townsP, new Promise((r) => setTimeout(r, 7000))]); seeds = bigTowns(towns, 12); }
     try {
-      res = await overpassTiled({ place, plan, scope }, { signal: stopCtl.signal, deadlineMs: limitSec(wide, sc) * 1000, ...(wide ? { cellKm: 1e6, maxDepth: 9 } : {}), onProgress: (e) => {
+      try { res = await overpassTiled({ place, plan, scope }, { signal: stopCtl.signal, deadlineMs: limitSec(wide, sc) * 1000, ...(wide ? { cellKm: 1e6, maxDepth: 9, seeds } : {}), onProgress: (e) => {
         found = parseElements(e, { cats: plan.cats, place, cityFallback }).length; tick();
         if (Date.now() - lastDraw > 1200) { lastDraw = Date.now(); apply(e); } // show businesses as they land
-      } });
+      } }); } catch (err) { if (byUser) throw err; res = { elements: [], partial: true, failed: 1 }; }
+      // Map servers down or empty: fall back to the second source so the search is never blank
+      if (!res.elements.length && !byUser) {
+        backup = true; say(`The main map servers are busy, so I'm using the backup source for ${place.label}…`);
+        const fb = await nominatimFallback({ place, plan, scope }, { signal: stopCtl.signal, onProgress: (e) => { found = parseElements(e, { cats: plan.cats, place, cityFallback }).length; tick(); if (Date.now() - lastDraw > 1200) { lastDraw = Date.now(); apply(e); } } });
+        res = { elements: fb.elements, partial: fb.partial, failed: fb.failed };
+      }
     } finally { clearInterval(timer); stopBtn.classList.add("hidden"); }
     if (!cityFallback) await Promise.race([townsP, new Promise((r) => setTimeout(r, 6000))]); // towns arrive before the final list is drawn
+    keepOld = oldIds.length > 0 && (res.partial || backup || !res.elements.length);
     const leads = apply(res.elements); save();
-    const msg = (leads.length ? `${leads.length} businesses found${sc === "city" ? " in" : " around"} ${place.label}.${res.partial ? (byUser ? " You stopped the search, so this is what loaded." : wide ? ` Partial list: a whole ${province ? countryOf(country).regionWord : "country"} is too big for the free map servers to finish, so it stopped at the time limit. Add a city or pick a category to go deeper.` : ` It stopped at the ${limitSec(wide, sc)} second limit, so this is what loaded. Search again for more.`) : res.failed ? " Some map servers were slow, so search again for more." : ""}` : res.partial ? "The map servers were too slow this time. Wait a minute and search again." : "Nothing is mapped there for that search.");
+    if (S.ids.length && (keepOld || leads.length)) { // remember this result (keep the 20 most recent searches)
+      const c = store.get("sc", {}) || {}; c[ck] = { ids: S.ids.slice(0, 3000), at: Date.now() };
+      const keys = Object.keys(c).sort((a, b) => c[b].at - c[a].at); for (const k of keys.slice(20)) delete c[k]; store.set("sc", c);
+    }
+    const msg = (!leads.length && keepOld) ? `The map servers are not answering right now, so these are your ${oldIds.length} saved results from your last search here. Try again in a few minutes for a fresh list.` : (leads.length ? `${leads.length} businesses found${sc === "city" ? " in" : " around"} ${place.label}.${res.partial ? (byUser ? " You stopped the search, so this is what loaded." : wide ? ` Partial list: a whole ${province ? countryOf(country).regionWord : "country"} is too big for the free map servers to finish, so it stopped at the time limit. Add a city or pick a category to go deeper.` : ` It stopped at the ${limitSec(wide, sc)} second limit, so this is what loaded. Search again for more.`) : res.failed ? " Some map servers were slow, so search again for more." : ""}` : res.partial ? "The map servers were too slow this time. Wait a minute and search again." : "Nothing is mapped there for that search.");
     if (wide) $("nudge").classList.add("hidden"); else drawNudge(leads.length, plan, sc);
     drawModeNote(place);
-    say(msg + (await recordSearch(leads.length, searchFp(S.places[0] || place, plan, wide, province))));
+    say((backup && leads.length ? "The main map servers were busy, so this list comes from the backup source and may be shorter than usual. Search again in a few minutes for a fuller list. " : "") + msg + (await recordSearch(leads.length, searchFp(S.places[0] || place, plan, wide, province))));
     if (S.places.length > 1) {
       const box = $("placePick");
       box.replaceChildren(h("div", { class: "fine" }, "Not the right place? Try:"), h("div", { class: "place" }, S.places.slice(0, 6).map((p, i) => h("button", { type: "button", class: "chip" + (i === placeIdx ? " primary" : ""), onclick: () => { S.busy = false; runSearch(i); } }, p.label))));
