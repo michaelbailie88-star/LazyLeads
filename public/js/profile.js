@@ -40,6 +40,7 @@ export const emptyProfile = () => ({
   accent: SWATCHES[0][0], logoUrl: "",
   offerId: "web", subject: "", pitch: "", bullets: "", ctaLabel: "Reply to this email", ctaUrl: "",
   work: [], cases: [], attested: false, attestedAt: null,
+  senderCountry: "", regionMode: "CA_CASL", usTouches: 3, // sender country ("" = read from the address), rules mode, and 3 or 4 emails in U.S. mode
 });
 
 // Seeded from config.js for the owner account.

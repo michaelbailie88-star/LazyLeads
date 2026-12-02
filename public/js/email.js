@@ -15,8 +15,11 @@ export function greetingName(enrich) {
 }
 
 const FONT = "Arial,Helvetica,sans-serif";
-// Returns { subject, text, html, to, findings, reason }
-export function buildEmail({ lead, enrich, scored, profile, reportUrl = "", personalLine = "", basis = null, to = null, now = new Date() }) {
+// Returns { subject, text, html, to, findings, reason, proofUsed }
+// proof (optional, from email-composer.js): { hook, link } - one real HindSited finding about their homepage and the link to their free report.
+// It is only used when the sender's offer is about websites (offer.scan), so the email stays relevant to what they sell.
+// notices (optional, from compliance.js): extra footer lines a law needs, e.g. CAN-SPAM's "this is a commercial message" for U.S. businesses.
+export function buildEmail({ lead, enrich, scored, profile, reportUrl = "", personalLine = "", basis = null, to = null, now = new Date(), proof = null, notices = [] }) {
   const eff = effective(profile);
   const track = scored.track;
   const siteUrl = (enrich && (enrich.finalUrl || enrich.site)) || lead.website || "";
@@ -32,19 +35,23 @@ export function buildEmail({ lead, enrich, scored, profile, reportUrl = "", pers
   const useScan = eff.offer.scan && track === "B" && !!enrich && !!enrich.signals;
   const fnd = useScan ? siteFindings(enrich.signals, { host, now }) : { issues: [], good: [] };
   const topIssues = fnd.issues.slice(0, 4), works = fnd.good.slice(0, 3);
-  const link = useScan && siteUrl ? (reportUrl || hindsitedLink(siteUrl)) : "";
   const noSite = eff.offer.scan && track === "A";
+  const hook = eff.offer.scan && !noSite && proof && typeof proof.hook === "string" ? proof.hook.trim() : "";
+  const proofLink = hook && proof.link && /^https:\/\//i.test(proof.link) ? proof.link : "";
+  const link = (useScan || hook) && siteUrl ? (reportUrl || proofLink || hindsitedLink(siteUrl)) : "";
 
   let subject, paras = [];
   if (noSite) subject = T(eff.offer.subjectNoSite);
+  else if (hook && host && !(profile.subject && profile.subject.trim())) subject = `Something I noticed on ${host}`;
   else if (useScan && topIssues.length) subject = `Quick look at ${host}: ${topIssues.length} thing${topIssues.length > 1 ? "s" : ""} worth fixing`;
   else subject = T(profile.subject && profile.subject.trim() ? profile.subject : eff.offer.subject);
 
-  if (useScan) paras.push(`I took a look at ${host} while researching ${category} businesses${where}, and ran it through a free website check (it's called HindSited).`);
+  if (useScan || hook) paras.push(`I took a look at ${host} while researching ${category} businesses${where}, and ran it through a free website check (it's called HindSited).`);
+  if (hook) paras.push(`One thing stood out: ${hook.replace(/^(Your|There's|There|The|On|When|Something|One|It)\b/, (w) => w.toLowerCase())}`);
   else if (noSite) paras.push(`I came across ${lead.name}${where} while looking at ${category} businesses in the area, and I couldn't find a website of your own for it${(lead.facebook || lead.instagram || (enrich && enrich.socials && Object.keys(enrich.socials).length)) ? ", only a social page" : ""}.`);
   else paras.push(`I came across ${lead.name}${where} while looking at ${category} businesses in the area.`);
   (noSite ? eff.pitchNoSite : eff.pitch).forEach((p) => paras.push(T(p)));
-  if (useScan && !topIssues.length) paras.splice(1, 0, "Honestly, the site passes the basics. If you ever want it refreshed or want a second pair of eyes on it, I'm happy to help.");
+  if (useScan && !topIssues.length && !hook) paras.splice(1, 0, "Honestly, the site passes the basics. If you ever want it refreshed or want a second pair of eyes on it, I'm happy to help.");
   const bullets = eff.bullets.map(T);
 
   const reason = basisSentence(basis || { type: "own-site", host: host || "your website" }, lead, eff.offer.label);
@@ -67,6 +74,7 @@ export function buildEmail({ lead, enrich, scored, profile, reportUrl = "", pers
   if (cases.length) { t.push("Case studies:"); cases.forEach((s) => t.push(`- ${s.name}: ${s.url}`)); t.push(""); }
   t.push("Thanks for your time,", "", ...sig, "");
   if (reason) t.push(reason);
+  (notices || []).forEach((n) => t.push(n));
   t.push(unsubLine);
   const text = t.join("\n");
 
@@ -86,10 +94,10 @@ ${UL("What's working", works.map((g) => g.customer), "#047857")}${UL("What's hol
 </td></tr>
 ${work.length || cases.length ? `<tr><td style="padding:6px 28px 4px">${work.length ? H("A few things I've built") + work.map((s) => `<p style="margin:0 0 7px;font-size:14px;line-height:1.5;color:#1f2937"><a href="${esc(s.url)}" style="color:${accent};font-weight:700;text-decoration:none">${esc(s.name)}</a>${s.blurb ? ` <span style="color:#64748b">- ${esc(s.blurb)}</span>` : ""}</p>`).join("") : ""}${cases.length ? H("Case studies") + `<p style="margin:0 0 14px;font-size:14px;line-height:1.9;color:#1f2937">${cases.map((s) => `<a href="${esc(s.url)}" style="color:${accent};text-decoration:none">${esc(s.name)}</a>`).join(" &nbsp;·&nbsp; ")}</p>` : ""}</td></tr>` : ""}
 <tr><td style="padding:8px 28px 22px"><p style="margin:0 0 14px;font-size:15px;color:#1f2937">Thanks for your time,</p><p style="margin:0;font-size:14px;line-height:1.6;color:#1f2937"><strong>${esc(profile.name)}</strong><br>${sig.slice(1).map(esc).join("<br>")}</p></td></tr>
-<tr><td style="background:#f8fafc;padding:14px 28px;border-top:1px solid #e5e7eb"><p style="margin:0;font-size:12px;line-height:1.55;color:#64748b">${reason ? esc(reason) + " " : ""}If you'd rather not hear from me, just reply "no thanks" or <a href="${esc(unsubMail)}" style="color:#64748b">unsubscribe here</a>, and I'll remove you right away.</p></td></tr>
+<tr><td style="background:#f8fafc;padding:14px 28px;border-top:1px solid #e5e7eb"><p style="margin:0;font-size:12px;line-height:1.55;color:#64748b">${reason ? esc(reason) + " " : ""}${(notices || []).map((n) => esc(n) + " ").join("")}If you'd rather not hear from me, just reply "no thanks" or <a href="${esc(unsubMail)}" style="color:#64748b">unsubscribe here</a>, and I'll remove you right away.</p></td></tr>
 </table></td></tr></table>`;
 
-  return { subject, text, html, to: addr, findings: fnd, reason, noScanData: eff.offer.scan && track === "B" && !useScan };
+  return { subject, text, html, to: addr, findings: fnd, reason, noScanData: eff.offer.scan && track === "B" && !useScan && !hook, proofUsed: !!hook };
 }
 
 export function gmailComposeUrl(to, subject, body) {

@@ -38,7 +38,7 @@ export const searchInfo = (r) => ({ used: r.searches || 0, limit: tierOf(r) === 
 const view = (code, r, now = new Date()) => ({
   code, label: r.label || "", tier: tierOf(r), searches: r.searches || 0, limit: limitOf(r), used: r.month === monthKey(now) ? r.used : 0, month: monthKey(now),
   revoked: !!r.revoked, expiresAt: r.expiresAt || null, createdAt: r.createdAt, lastUsed: r.lastUsed || null,
-  totalUsed: (r.totalUsed || 0), note: r.note || "",
+  totalUsed: (r.totalUsed || 0), note: r.note || "", currency: r.currency || null,
 });
 
 async function readCode(code) {
@@ -68,15 +68,27 @@ export async function authorize(req, now = new Date()) {
 }
 export const quotaLeft = (a) => (a.role === "owner" ? Infinity : Math.max(0, a.quota.limit - a.quota.used));
 
-export async function recordUse(auth, n = 1, now = new Date()) {
+// host (optional): the site that was scanned. It's remembered so the HindSited proof for that same site
+// (/api/ll-audit, and its follow-up checks for the speed score) doesn't cost a second scan.
+export async function recordUse(auth, n = 1, now = new Date(), host = "") {
   if (auth.role !== "user") return null;
   const { s, r } = await readCode(auth.code);
   if (!r) return null;
   const mk = monthKey(now);
   if (r.month !== mk) { r.month = mk; r.used = 0; }
   r.used += n; r.totalUsed = (r.totalUsed || 0) + n; r.lastUsed = now.toISOString();
+  const hk = hostKey(host);
+  if (hk) r.scanned = [{ h: hk, at: now.toISOString() }, ...(Array.isArray(r.scanned) ? r.scanned : []).filter((x) => x && x.h !== hk)].slice(0, SCANNED_KEEP);
   await s.setJSON(auth.code, r);
   return { used: r.used, limit: limitOf(r), month: mk };
+}
+export const SCANNED_KEEP = 200, SCANNED_DAYS = 30;
+export const hostKey = (h) => String(h || "").trim().toLowerCase().replace(/\.$/, "").replace(/^www\./, "").slice(0, 120);
+// Was this site scanned (and paid for) by this code in the last 30 days?
+export function scannedRecently(auth, host, now = new Date()) {
+  if (auth.role === "owner") return true;
+  const hk = hostKey(host), list = auth.rec && Array.isArray(auth.rec.scanned) ? auth.rec.scanned : [];
+  return !!hk && list.some((x) => x && x.h === hk && now - new Date(x.at) < SCANNED_DAYS * 864e5);
 }
 
 // ---------- searches (the free trial allows FREE_SEARCHES; paid and legacy codes are unlimited)
@@ -94,12 +106,13 @@ export async function recordSearch(auth, fp, now = new Date()) {
 }
 
 // ---------- billing (called by the Stripe webhook only)
-export async function setTier(code, { tier, stripeCustomer, stripeSub }) {
+export async function setTier(code, { tier, currency, stripeCustomer, stripeSub }) {
   code = normCode(code);
   if (!CODE_RE.test(code) || !(tier === "free" || PLANS[tier])) return null;
   const { s, r } = await readCode(code);
   if (!r) return null;
   r.tier = tier;
+  if (currency === "cad" || currency === "usd") r.currency = currency;
   if (stripeCustomer) r.stripeCustomer = String(stripeCustomer).slice(0, 80);
   if (stripeSub) r.stripeSub = String(stripeSub).slice(0, 80);
   r.tierChangedAt = new Date().toISOString();

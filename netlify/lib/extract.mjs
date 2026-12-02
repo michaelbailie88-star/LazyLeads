@@ -238,7 +238,8 @@ export function analyzeSite(html, text, { finalUrl = "", fetchMs = 0, now = new 
 }
 
 // internal pages worth fetching for contact details and people
-export function discoverContactPages(html, baseUrl) {
+// extended (U.S. mode): also leadership, press and newsroom pages, and read up to 5 pages instead of 3.
+export function discoverContactPages(html, baseUrl, { extended = false } = {}) {
   let base; try { base = new URL(baseUrl); } catch { return []; }
   const bare = (h) => h.replace(/^www\./, "");
   const scored = new Map();
@@ -252,12 +253,13 @@ export function discoverContactPages(html, baseUrl) {
     if (/contact/.test(path) || /contact/.test(label)) s = 5;
     else if (/(about|our-story|who-we-are|meet|team|staff|people|owner|our-company|company)/.test(path) || /(about|our story|meet|team)/.test(label)) s = 3;
     else if (/(location|find-us|visit|hours)/.test(path)) s = 2;
+    else if (extended && (/(leadership|management|executives?|founders?|press|media|newsroom)/.test(path) || /(leadership|our leaders|press|newsroom)/.test(label))) s = 3;
     if (!s || u.pathname === "/" || u.pathname === base.pathname) continue;
     u.hash = ""; u.search = "";
     const k = u.href;
     if (!scored.has(k) || scored.get(k) < s) scored.set(k, s);
   }
-  return [...scored.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([u]) => u);
+  return [...scored.entries()].sort((a, b) => b[1] - a[1]).slice(0, extended ? 5 : 3).map(([u]) => u);
 }
 
 // robots.txt: only the blanket "everyone is disallowed" case is honoured here

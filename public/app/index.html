@@ -21,8 +21,12 @@
 <main id="main" class="wrap hidden">
  <form id="searchForm" class="card search" novalidate>
   <div class="row two">
-   <label>Where <input id="where" placeholder="City or town (optional)" autocomplete="off"></label>
-   <label>Province <select id="province"></select></label>
+   <label>Where <input id="where" placeholder="City, town or ZIP (optional)" autocomplete="off"></label>
+   <label><span id="provLabel">Province</span> <select id="province"></select></label>
+  </div>
+  <div class="row two">
+   <label>Country <select id="country"></select></label>
+   <span></span>
   </div>
   <div class="row two">
    <label>Business type <select id="category"></select></label>
@@ -35,6 +39,7 @@
   <p class="fine" id="formHint" aria-live="polite"></p>
   <p class="explain" id="explain" aria-live="polite"></p>
   <p class="fine hidden" id="wideNote" role="note"></p>
+  <p class="fine hidden" id="modeNote" role="note"></p>
   <p class="msg" id="msg" role="status"></p>
   <div class="saverow"><button type="button" class="sm" id="btnSave">Save this search</button></div>
   <details id="savedBox" class="hidden"><summary id="savedSum">Saved searches</summary><p class="fine">Kept only in this browser, never on our servers. Picking one fills in the form; press Find businesses to run it.</p><div id="savedList" class="chips"></div></details>

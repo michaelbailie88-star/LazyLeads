@@ -13,10 +13,15 @@ export function verifySignature(raw, header, secret, nowMs = Date.now(), toleran
   return v1.some((h) => /^[0-9a-f]{64}$/i.test(h) && crypto.timingSafeEqual(Buffer.from(h, "hex"), want));
 }
 
-const tierFromSession = (o) => {
+// Two currencies, same prices: Starter $19, Pro $49 a month, in CAD (Canada) or USD (United States).
+export const CURRENCIES = ["cad", "usd"];
+export const currencyOf = (o) => (CURRENCIES.includes(String((o && o.currency) || "").toLowerCase()) ? String(o.currency).toLowerCase() : null);
+// Which plan was bought: the payment link's metadata tier first; if that's missing, the amount in a supported currency.
+export const tierFromSession = (o) => {
   const m = o.metadata && o.metadata.tier;
   if (PLANS[m]) return m;
-  return Object.keys(PLANS).find((k) => PLANS[k].priceCents === o.amount_total) || null; // fallback if metadata is missing
+  if (o.currency && !currencyOf(o)) return null; // a currency we don't sell in
+  return Object.keys(PLANS).find((k) => PLANS[k].priceCents === o.amount_total) || null;
 };
 
 export async function handleEvent(evt) {
@@ -24,11 +29,11 @@ export async function handleEvent(evt) {
   if (!o) return { ignored: "no object" };
   if (evt.type === "checkout.session.completed") {
     if (o.payment_status !== "paid" && o.payment_status !== "no_payment_required") return { ignored: "not paid" };
-    const code = normCode(o.client_reference_id), tier = tierFromSession(o);
+    const code = normCode(o.client_reference_id), tier = tierFromSession(o), currency = currencyOf(o) || "cad";
     if (!CODE_RE.test(code)) return { ignored: "no access code on this payment" };
     if (!tier) return { ignored: "unknown plan" };
-    const r = await setTier(code, { tier, stripeCustomer: o.customer, stripeSub: o.subscription });
-    return r ? { upgraded: code, tier } : { ignored: "code not found" };
+    const r = await setTier(code, { tier, currency, stripeCustomer: o.customer, stripeSub: o.subscription });
+    return r ? { upgraded: code, tier, currency, scans: r.limit } : { ignored: "code not found" };
   }
   if (evt.type === "customer.subscription.deleted" || (evt.type === "customer.subscription.updated" && /^(canceled|unpaid|incomplete_expired)$/.test(o.status || ""))) {
     const code = await findCodeBySub(o.id);

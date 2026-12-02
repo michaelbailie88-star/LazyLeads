@@ -1,12 +1,16 @@
-import { CATEGORIES, CATEGORY_GROUPS, PROVINCES, categoryById, provinceName } from "../js/categories.js";
+import { CATEGORIES, CATEGORY_GROUPS, categoryById, COUNTRIES, countryOf, regionName } from "../js/categories.js";
 import { resolve, related } from "../js/intent.js";
 import { geocode, overpassTiled, fetchTowns, parseElements, normName } from "../js/osm.js";
 import { scoreLead, markMultiLocation, hostOf, TIER_ORDER, siteFindings } from "../js/score.js";
-import { buildEmail, gmailComposeUrl, callScript, hindsitedLink } from "../js/email.js";
+import { buildEmail, callScript, hindsitedLink } from "../js/email.js";
+import { composeOutreach, composeLinks } from "../js/email-composer.js";
+import { exportCsv as crmCsv, PRESETS as CSV_PRESETS } from "../js/crm-export.js";
 import { OFFERS, SWATCHES, emptyProfile, ownerProfile, profileProblems, effective, offerById } from "../js/profile.js";
-import { assess, consentRecord, unsubscribeRecord, CONSENT_HEAD, consentRow, MAX_TOUCHES } from "../js/casl.js";
+import { consentRecord, unsubscribeRecord, CONSENT_HEAD, consentRow, isSuppressed } from "../js/casl.js";
+import { assessFor, effectiveMode, policyFor, footerNotices, suggestMode, optOutDeadline, discoveryFor, senderCountry, regionModeOf, MODES, US_TOUCH_CHOICES } from "../js/compliance.js";
 import { csv } from "../js/util.js";
 import { SENDER } from "../js/config.js";
+import { fetchAudit, mergeAudit, renderAudit, waitingForSpeed, SPEED_POLL_MS } from "../js/hindsited-bridge.js";
 
 const $ = (id) => document.getElementById(id);
 const STATUSES = ["New", "Emailed", "Called", "Replied", "Meeting", "Won", "Not interested", "Unsubscribed"];
@@ -18,7 +22,7 @@ const store = {
 const S = {
   cred: store.get("cred", null), session: null,
   leads: store.get("leads", {}), enrich: store.get("enrich", {}), meta: store.get("meta", {}), ids: store.get("ids", []),
-  suppress: store.get("suppress", []), log: store.get("log", []), profile: store.get("profile", null), searches: store.get("searches", []),
+  suppress: store.get("suppress", []), log: store.get("log", []), profile: store.get("profile", null), searches: store.get("searches", []), audit: store.get("audit", {}), auditState: {}, speedPolls: new Set(),
   scores: {}, scan: {}, queue: new Set(), view: "biz", open: null, tab: "overview", busy: false, stop: false, places: [], mail: null,
 };
 
@@ -44,7 +48,7 @@ function download(name, text, type = "text/csv") {
 }
 
 // ---------- persistence
-const save = () => { store.set("leads", S.leads); store.set("enrich", S.enrich); store.set("meta", S.meta); store.set("ids", S.ids); store.set("suppress", S.suppress); store.set("log", S.log); };
+const save = () => { store.set("leads", S.leads); store.set("enrich", S.enrich); store.set("meta", S.meta); store.set("ids", S.ids); store.set("suppress", S.suppress); store.set("log", S.log); store.set("audit", S.audit); };
 const isOwnerRole = () => S.session && S.session.role === "owner";
 const profile = () => S.profile || emptyProfile();
 const general = () => !offerById(profile().offerId).scan;
@@ -75,11 +79,13 @@ function drawScansLeft() {
 const payUrl = (url, code) => url + (url.includes("?") ? "&" : "?") + "client_reference_id=" + encodeURIComponent(code);
 function showUpgrade(reason) {
   const box = $("upgrade"); if (!S.session || isOwnerRole()) return;
-  const tier = S.session.tier, plans = Object.entries(S.session.plans || {}).filter(([k]) => tier === "free" || (tier === "starter" && k === "pro"));
+  const tier = S.session.tier, usd = S.session.currency ? S.session.currency === "usd" : senderCountry(profile()) === "us";
+  const planSet = usd && Object.keys(S.session.plansUSD || {}).length ? S.session.plansUSD : S.session.plans, cur = usd && planSet === S.session.plansUSD ? "USD" : "CAD";
+  const plans = Object.entries(planSet || {}).filter(([k]) => tier === "free" || (tier === "starter" && k === "pro"));
   if (tier === "pro" || (tier === "legacy")) { if (reason === "scans") toast("No scans left this month."); return; }
   const code = S.cred && S.cred.kind === "code" ? S.cred.value : "";
   const why = reason === "scans" ? (tier === "starter" ? "You've used this month's scans." : "You've used your free scans this month.") : `You've used your ${S.session.freeSearches || 3} free searches.`;
-  const cards = plans.map(([k, p]) => h("div", { class: "plan" + (k === "pro" ? " pro" : "") }, h("h3", {}, p.label), h("div", { class: "price" }, p.price, h("small", {}, " CAD")),
+  const cards = plans.map(([k, p]) => h("div", { class: "plan" + (k === "pro" ? " pro" : "") }, h("h3", {}, p.label), h("div", { class: "price" }, p.price, h("small", {}, " " + cur)),
     h("ul", {}, h("li", {}, "Unlimited searches"), h("li", {}, `${p.scans} site scans a month`), h("li", {}, "Scans tab, email composer and consent log")),
     h("a", { class: "btn primary", href: payUrl(p.url, code) }, `Get ${p.label}`)));
   box.className = "upgrade"; box.replaceChildren(h("h2", {}, why),
@@ -130,7 +136,7 @@ async function recordSearch(found, fp) {
   return j.repeat ? ` Same search as a few minutes ago, so it's free. ${left}.` : ` This search counted. ${left}.`;
 }
 // Same place + same typed/picked query = the same search, however wide the radius.
-const searchFp = (place, plan, wide, province) => `${wide ? "w" + province : place.osmType + place.osmId}|${[...plan.cats].sort().join(",")}|${[...plan.terms].map((t) => t.toLowerCase()).sort().join(",")}|${plan.broad ? "b" : ""}`;
+const searchFp = (place, plan, wide, province) => `${wide ? "w" + (place.country === "us" ? "us" : "") + province : place.osmType + place.osmId}|${[...plan.cats].sort().join(",")}|${[...plan.terms].map((t) => t.toLowerCase()).sort().join(",")}|${plan.broad ? "b" : ""}`;
 async function checkSession(cred) {
   const r = await fetch("/api/ll-session", { method: "POST", headers: { "content-type": "application/json", ...(cred.kind === "key" ? { "x-ll-key": cred.value } : { "x-ll-code": cred.value }) }, body: "{}" });
   const j = await r.json().catch(() => ({}));
@@ -140,8 +146,8 @@ async function checkSession(cred) {
 function showGate(msg) { $("main").classList.add("hidden"); $("gate").classList.remove("hidden"); S.session = null; drawScansLeft(); $("gateMsg").textContent = msg || ""; $("gateMsg").className = "msg" + (msg ? " err" : ""); }
 // Saved leads, scans, notes, do-not-contact list, consent log and profile belong to one account. Signing in as a
 // different account parks the previous account's data (kept, never deleted) and loads the new account's own.
-const ACCT_KEYS = ["leads", "enrich", "meta", "ids", "suppress", "log", "profile", "searches"];
-const ACCT_EMPTY = { leads: {}, enrich: {}, meta: {}, ids: [], suppress: [], log: [], profile: null, searches: [] };
+const ACCT_KEYS = ["leads", "enrich", "meta", "ids", "suppress", "log", "profile", "searches", "audit"];
+const ACCT_EMPTY = { leads: {}, enrich: {}, meta: {}, ids: [], suppress: [], log: [], profile: null, searches: [], audit: {} };
 const acctId = (cred) => { let x = 5381; const t = `${cred.kind}:${cred.value}`; for (let i = 0; i < t.length; i++) x = ((x * 33) ^ t.charCodeAt(i)) >>> 0; return "a" + x.toString(36); };
 const hasData = (o) => ACCT_KEYS.some((k) => { const v = o[k]; return v && (Array.isArray(v) ? v.length : Object.keys(v).length); });
 function swapAccount(cred, owner, resume) {
@@ -155,7 +161,7 @@ function swapAccount(cred, owner, resume) {
   next = { ...ACCT_EMPTY, ...(next || {}) };
   for (const k of ACCT_KEYS) { S[k] = next[k]; store.set(k, next[k]); }
   store.del("stash_" + id); store.set("owner", id);
-  S.scores = {}; S.scan = {}; S.queue = new Set(); S.open = null; S.view = "biz"; $("results").classList.add("hidden"); drawSaved();
+  S.scores = {}; S.scan = {}; S.auditState = {}; S.speedPolls = new Set(); S.queue = new Set(); S.open = null; S.view = "biz"; $("results").classList.add("hidden"); drawSaved();
 }
 async function enter(cred) {
   const resume = cred === S.cred;
@@ -163,13 +169,15 @@ async function enter(cred) {
   swapAccount(cred, S.session.role === "owner", resume);
   $("gate").classList.add("hidden"); $("main").classList.remove("hidden"); drawScansLeft();
   if (!S.profile) { S.profile = isOwnerRole() ? ownerProfile() : emptyProfile(); store.set("profile", S.profile); if (!isOwnerRole()) openSettings(true); }
+  $("country").value = senderCountry(profile()); fillRegions(); $("country").dispatchEvent(new Event("change")); // the search starts in the country you send from
   rescoreAll(); if (S.ids.length) { $("results").classList.remove("hidden"); renderList(); }
   if (new URLSearchParams(location.search).get("paid")) pollPaid();
 }
 
 // ---------- search form
 function initForm() {
-  const prov = $("province"); prov.append(h("option", { value: "" }, "Anywhere in Canada")); PROVINCES.forEach(([c, n]) => prov.append(h("option", { value: c }, n)));
+  const ctry = $("country"); Object.values(COUNTRIES).forEach((c) => ctry.append(h("option", { value: c.code }, c.name))); ctry.value = "ca";
+  fillRegions(); ctry.addEventListener("change", () => { fillRegions(); ex(); });
   const cat = $("category"); cat.append(h("option", { value: "" }, "Anything (use the box)"));
   for (const g of CATEGORY_GROUPS) { const og = h("optgroup", { label: g }); CATEGORIES.filter((c) => c.group === g).forEach((c) => og.append(h("option", { value: c.id }, c.label))); cat.append(og); }
   const fs = $("fStatus"); STATUSES.forEach((s) => fs.append(h("option", { value: s }, s)));
@@ -180,27 +188,34 @@ function initForm() {
   $("searchForm").addEventListener("submit", (e) => { e.preventDefault(); runSearch(0); });
   for (const id of ["fTier", "fStatus", "fEmail", "fHide"]) $(id).addEventListener("change", renderList);
 }
+// The province / state list follows the chosen country.
+function fillRegions(keep = "") {
+  const c = countryOf($("country").value), prov = $("province");
+  prov.replaceChildren(h("option", { value: "" }, c.anywhere), ...c.regions.map(([code, n]) => h("option", { value: code }, n)));
+  prov.value = c.regions.some(([code]) => code === keep) ? keep : ""; $("provLabel").textContent = c.regionWord === "state" ? "State" : "Province";
+}
 // ---------- which form fields count
 // A typed city decides the place (the province is only filled in from it). No city: the province, or all of Canada, is the place and the
 // radius doesn't apply. Typed words decide what to look for (the business type list is ignored); with nothing typed, the list decides.
 function inputs() {
   const where = $("where").value.trim(), text = $("keyword").value.trim();
-  return { where, province: where ? "" : $("province").value, wide: !where, sc: where ? $("scope").value : "city", text, catId: text ? "" : $("category").value };
+  return { country: $("country").value || "ca", where, province: where ? "" : $("province").value, wide: !where, sc: where ? $("scope").value : "city", text, catId: text ? "" : $("category").value };
 }
 function syncForm() {
   const where = $("where").value.trim(), text = $("keyword").value.trim();
   $("province").disabled = !!where; $("scope").disabled = !where; $("category").disabled = !!text;
   const parts = [];
-  if (where) parts.push("The province comes from the city you typed, so it doesn't change the search.");
-  else parts.push("No city typed, so the distance doesn't apply: this searches the whole " + ($("province").value ? "province" : "country") + ".");
+  const rw = countryOf($("country").value).regionWord;
+  if (where) parts.push(`The ${rw} comes from the place you typed, so it doesn't change the search.`);
+  else parts.push(`No city typed, so the distance doesn't apply: this searches the whole ${$("province").value ? rw : "country"}.`);
   if (text) parts.push("You typed what to look for, so the business type list is ignored.");
   $("formHint").textContent = parts.join(" ");
 }
 // ---------- saved searches (kept only in this browser, per account)
-const searchName = (q) => `${q.keyword || (q.category && categoryById(q.category) ? categoryById(q.category).label : "All businesses")} · ${q.where || (q.province ? provinceName(q.province) : "All of Canada")}${q.where && q.scope !== "city" ? " +" + q.scope + " km" : ""}`;
+const searchName = (q) => `${q.keyword || (q.category && categoryById(q.category) ? categoryById(q.category).label : "All businesses")} · ${q.where || (q.province ? regionName(q.province, q.country) : countryOf(q.country).anywhere.replace("Anywhere in ", "All of "))}${q.country === "us" ? " (US)" : ""}${q.where && q.scope !== "city" ? " +" + q.scope + " km" : ""}`;
 function saveSearch() {
-  const i = inputs(), q = { where: i.where, province: i.province, scope: i.sc, keyword: i.text, category: i.catId };
-  const key = JSON.stringify(q), list = S.searches.filter((x) => JSON.stringify({ where: x.where, province: x.province, scope: x.scope, keyword: x.keyword, category: x.category }) !== key);
+  const i = inputs(), q = { country: i.country, where: i.where, province: i.province, scope: i.sc, keyword: i.text, category: i.catId };
+  const key = JSON.stringify(q), list = S.searches.filter((x) => JSON.stringify({ country: x.country || "ca", where: x.where, province: x.province, scope: x.scope, keyword: x.keyword, category: x.category }) !== key);
   S.searches = [{ id: "s" + Date.now().toString(36), ...q, name: searchName(q) }, ...list].slice(0, 30); store.set("searches", S.searches); drawSaved(); toast("Search saved in this browser.");
 }
 function drawSaved() {
@@ -211,36 +226,42 @@ function drawSaved() {
     h("button", { type: "button", class: "chip x", "aria-label": "Delete saved search " + q.name, onclick: () => { S.searches = S.searches.filter((x) => x.id !== q.id); store.set("searches", S.searches); drawSaved(); } }, "×"))));
 }
 function loadSearch(q) {
-  $("where").value = q.where || ""; $("province").value = q.province || ""; $("scope").value = q.scope || "city"; $("keyword").value = q.keyword || ""; $("category").value = q.category || "";
+  $("country").value = q.country || "ca"; fillRegions(q.province); $("where").value = q.where || ""; $("scope").value = q.scope || "city"; $("keyword").value = q.keyword || ""; $("category").value = q.category || "";
   $("keyword").dispatchEvent(new Event("input")); $("btnSearch").focus();
 }
 // Every search stops by itself: a city or 10 km around takes up to 45 s, 25 or 50 km up to 75 s, a province or Canada up to 90 s.
 const limitSec = (wide, sc) => (wide ? 90 : sc === "city" || +sc <= 10 ? 45 : 75);
 function drawWideNote() {
-  const n = $("wideNote"), { wide, province: pv } = inputs();
+  const n = $("wideNote"), { wide, province: pv, country } = inputs(), cn = countryOf(country);
   if (!wide) { n.classList.add("hidden"); return; }
-  n.textContent = `No city typed, so this searches ${pv ? provinceName(pv) : "all of Canada"}. The free map servers can't finish a whole ${pv ? "province" : "country"}: you'll get a partial list, and the search stops by itself after ${limitSec(true)} seconds. Add a city or pick a category for a fuller list.`;
+  n.textContent = `No city typed, so this searches ${pv ? regionName(pv, country) : cn.wide.label}. The free map servers can't finish a whole ${pv ? "province" : "country"}: you'll get a partial list, and the search stops by itself after ${limitSec(true)} seconds. Add a city or pick a category for a fuller list.`;
   n.classList.remove("hidden");
 }
 // No city typed: search the chosen province, or all of Canada. Every field is optional.
-const CANADA = { label: "all of Canada", osmType: "relation", osmId: 1428125, area: 3601428125, lat: 56.1, lon: -106.3, bbox: [41.6, 83.2, -141.1, -52.6], province: "" };
-async function widePlace(province) {
-  if (!province) return CANADA;
-  const found = (await geocode(provinceName(province), "")).find((p) => p.area) || null;
-  if (!found) throw new Error("Couldn't load that province's map outline. Try again, or type a city.");
-  return { ...found, label: provinceName(province) };
+async function widePlace(province, country = "ca") {
+  if (!province) return countryOf(country).wide;
+  const found = (await geocode(regionName(province, country), "", fetch, country)).find((p) => p.area) || null;
+  if (!found) throw new Error(`Couldn't load that ${countryOf(country).regionWord}'s map outline. Try again, or type a city.`);
+  return { ...found, label: regionName(province, country), country };
+}
+// After a search in another country: say which law now applies, and offer to switch the account's rules when that would change them.
+function drawModeNote(place) {
+  const n = $("modeNote"), s = suggestMode(place, profile());
+  if (!s) { n.classList.add("hidden"); return; }
+  n.replaceChildren(s.text + " ", s.to ? h("button", { type: "button", class: "sm", onclick: () => { S.profile = { ...profile(), regionMode: s.to }; store.set("profile", S.profile); rescoreAll(); renderList(); n.classList.add("hidden"); toast("Switched to U.S. (CAN-SPAM) rules."); } }, "Switch to U.S. rules") : null);
+  n.classList.remove("hidden");
 }
 async function runSearch(placeIdx = 0) {
   if (S.busy) return;
-  syncForm(); const { where, province, wide, sc, text, catId } = inputs();
+  syncForm(); const { country, where, province, wide, sc, text, catId } = inputs();
   if (!(await searchGate())) return;
   const plan = resolve({ text, catId });
   const scope = sc === "city" ? { mode: "area" } : { mode: "around", radiusKm: +sc };
   S.busy = true; $("btnSearch").disabled = true; $("placePick").classList.add("hidden"); $("nudge").classList.add("hidden");
   try {
     say("Finding the place…");
-    if (wide) S.places = [await widePlace(province)];
-    else if (placeIdx === 0 || !S.places.length) S.places = await geocode(where, "");
+    if (wide) S.places = [await widePlace(province, country)];
+    else if (placeIdx === 0 || !S.places.length) S.places = await geocode(where, "", fetch, country);
     const place = S.places[placeIdx];
     if (!wide && place.province && [...$("province").options].some((o) => o.value === place.province)) $("province").value = place.province; // associated, not a filter
     const t0 = Date.now(); let found = 0;
@@ -264,8 +285,9 @@ async function runSearch(placeIdx = 0) {
     } finally { clearInterval(timer); stopBtn.classList.add("hidden"); }
     if (!cityFallback) await Promise.race([townsP, new Promise((r) => setTimeout(r, 6000))]); // towns arrive before the final list is drawn
     const leads = apply(res.elements); save();
-    const msg = (leads.length ? `${leads.length} businesses found${sc === "city" ? " in" : " around"} ${place.label}.${res.partial ? (byUser ? " You stopped the search, so this is what loaded." : wide ? ` Partial list: a whole ${province ? "province" : "country"} is too big for the free map servers to finish, so it stopped at the time limit. Add a city or pick a category to go deeper.` : ` It stopped at the ${limitSec(wide, sc)} second limit, so this is what loaded. Search again for more.`) : res.failed ? " Some map servers were slow, so search again for more." : ""}` : res.partial ? "The map servers were too slow this time. Wait a minute and search again." : "Nothing is mapped there for that search.");
+    const msg = (leads.length ? `${leads.length} businesses found${sc === "city" ? " in" : " around"} ${place.label}.${res.partial ? (byUser ? " You stopped the search, so this is what loaded." : wide ? ` Partial list: a whole ${province ? countryOf(country).regionWord : "country"} is too big for the free map servers to finish, so it stopped at the time limit. Add a city or pick a category to go deeper.` : ` It stopped at the ${limitSec(wide, sc)} second limit, so this is what loaded. Search again for more.`) : res.failed ? " Some map servers were slow, so search again for more." : ""}` : res.partial ? "The map servers were too slow this time. Wait a minute and search again." : "Nothing is mapped there for that search.");
     if (wide) $("nudge").classList.add("hidden"); else drawNudge(leads.length, plan, sc);
+    drawModeNote(place);
     say(msg + (await recordSearch(leads.length, searchFp(S.places[0] || place, plan, wide, province))));
     if (S.places.length > 1) {
       const box = $("placePick");
@@ -364,14 +386,39 @@ async function enrichLead(id, force) {
   if (quotaLeft() <= 0) { S.scan[id] = { error: "No scans left this month." }; showUpgrade("scans"); throw new Error("quota"); }
   S.scan[id] = "loading"; if (S.open === id) drawSheet(); renderList();
   let r, j;
-  try { r = await fetch("/api/ll-enrich", { method: "POST", headers: headers(), body: JSON.stringify({ url: l.website }) }); j = await r.json().catch(() => ({})); }
+  try { r = await fetch("/api/ll-enrich", { method: "POST", headers: headers(), body: JSON.stringify({ url: l.website, discovery: discoveryFor(effectiveMode({ profile: profile(), lead: l }).mode) }) }); j = await r.json().catch(() => ({})); }
   catch { S.scan[id] = { error: "Couldn't reach the server. Check your connection." }; throw new Error("net"); }
   if (!r.ok) {
     const msg = r.status === 401 || r.status === 403 ? "Your code isn't valid any more. Open Settings to re-enter it." : r.status === 429 ? (j.error || "No scans left this month.") : r.status === 503 ? "The server isn't set up yet (missing key)." : (j.error || `Scan failed (${r.status}).`);
     S.scan[id] = { error: msg }; if (r.status === 401 || r.status === 403) throw new Error("auth"); if (r.status === 429) showUpgrade("scans"); throw new Error(r.status === 429 ? "quota" : "fail");
   }
   if (j.quota && S.session) { S.session.quota = j.quota; drawScansLeft(); }
-  delete S.scan[id]; j.scannedAt = Date.now(); S.enrich[id] = j; save(); rescore(id); return j;
+  delete S.scan[id]; j.scannedAt = Date.now(); S.enrich[id] = j; save(); rescore(id);
+  if (j.status === "ok" && j.kind === "site") auditLead(id).catch(() => {}); // the HindSited proof comes with every scan (no extra scan used)
+  return j;
+}
+// ---------- HindSited proof (mini-audit). Free for a site already scanned in the last 30 days; otherwise it uses one scan.
+async function auditLead(id, force) {
+  const l = S.leads[id]; if (!l || !l.website || S.auditState[id] === "loading") return null;
+  if (S.audit[id] && !force && !waitingForSpeed(S.audit[id])) return S.audit[id];
+  const acct = store.get("owner", null);
+  S.auditState[id] = "loading"; if (S.open === id) drawSheet();
+  const r = await fetchAudit(l.website, { headers: headers() });
+  if (store.get("owner", null) !== acct) return null; // signed into another account meanwhile
+  if (!r.ok) { S.auditState[id] = { error: r.error }; if (r.status === 429) showUpgrade("scans"); if (S.open === id) drawSheet(); return null; }
+  delete S.auditState[id];
+  S.audit[id] = mergeAudit(S.audit[id], r.audit); store.set("audit", S.audit);
+  if (r.quota && S.session) { S.session.quota = r.quota; drawScansLeft(); }
+  if (S.open === id) drawSheet();
+  if (r.audit.speedPending) pollSpeed(id, acct);
+  return S.audit[id];
+}
+function pollSpeed(id, acct) {
+  S.speedPolls.add(id);
+  for (const ms of SPEED_POLL_MS) setTimeout(() => {
+    if (store.get("owner", null) !== acct || !S.audit[id] || !S.audit[id].speedPending || S.auditState[id] === "loading") return;
+    auditLead(id, true).catch(() => {});
+  }, ms);
 }
 async function enrichVisible() {
   if (S.busy) return;
@@ -461,7 +508,7 @@ function tabContact(id, l, s, en, m, site) {
     ["Website", site ? link(site, hostOf(site) || site) : "None listed on the map (unconfirmed)"],
     ["Social", socials.length ? socials : "None found"],
     ["People", people.length ? people : "No names published"],
-    ["City", [cityOf(l), provinceName(l.province) || l.province].filter(Boolean).join(", ") || "-"],
+    ["City", [cityOf(l), regionName(l.province, l.country) || l.province].filter(Boolean).join(", ") || "-"],
     l.hours ? ["Hours", l.hours] : null,
   ])];
   if (!l.website) {
@@ -480,7 +527,8 @@ function neverContact(id) { const t = targetOf(id); if (!t) { toast("Nothing to 
 function unsubscribed(id) {
   const l = S.leads[id], em = emailsOf(id)[0] || ""; const t = targetOf(id);
   if (t && !S.suppress.includes(t)) S.suppress.push(t); if (em && !S.suppress.includes(em.toLowerCase())) S.suppress.push(em.toLowerCase());
-  S.log.push(unsubscribeRecord({ lead: l, email: em })); S.meta[id] = { ...(S.meta[id] || {}), status: "Unsubscribed" };
+  const eff = effectiveMode({ profile: profile(), lead: l });
+  S.log.push(unsubscribeRecord({ lead: l, email: em, law: eff.law, honourBy: optOutDeadline().toISOString().slice(0, 10) })); S.meta[id] = { ...(S.meta[id] || {}), status: "Unsubscribed" };
   save(); rescoreAll(); renderList(); drawSheet(); toast("Done. They'll never be emailed again.");
 }
 
@@ -491,6 +539,8 @@ function tabSite(id, l, s, en, m, site) {
   else if (st && st.error) out.push(h("div", { class: "stat-line err" }, h("span", {}, "Scan failed: " + st.error), h("button", { type: "button", class: "sm", onclick: () => enrichLead(id, true).then(() => { drawSheet(); renderList(); }).catch(() => { drawSheet(); renderList(); }) }, "Retry")));
   else if (!en) out.push(h("div", { class: "stat-line" }, h("span", {}, quotaLeft() <= 0 ? "No scans left this month." : "Not scanned yet."), quotaLeft() > 0 ? h("button", { type: "button", class: "sm primary", onclick: () => enrichLead(id).then(() => { drawSheet(); renderList(); }).catch(() => { drawSheet(); renderList(); }) }, "Scan now") : null));
   else if (en.status && en.status !== "ok") out.push(h("div", { class: "stat-line err" }, en.note || ("Couldn't read their site: " + en.status.replace(/_/g, " "))));
+  if (waitingForSpeed(S.audit[id]) && !S.speedPolls.has(id)) pollSpeed(id, store.get("owner", null)); // reopened after a reload: keep waiting for the speed score
+  if (S.audit[id] || S.auditState[id] || (en && en.status === "ok" && en.kind === "site")) out.push(renderAudit(S.audit[id] || null, { h, link, state: S.auditState[id], onRun: (force) => auditLead(id, force).catch(() => {}) }));
   if (en && en.signals) {
     const f = siteFindings(en.signals, { host: hostOf(site), now: new Date() });
     out.push(h("h3", {}, "Holding it back"), ...(f.issues.length ? f.issues.map((i) => h("div", { class: "find bad" }, i.short)) : [h("p", { class: "fine" }, "Nothing major found.")]));
@@ -511,12 +561,13 @@ function tabOutreach(id, l, s, en, m) {
   if (pr.length) out.push(h("div", { class: "warn block" }, "Finish your sender profile before emailing. ", h("button", { type: "button", class: "sm", onclick: () => openSettings(false) }, "Open profile")));
   if (!em.length) out.push(h("p", {}, "No published email yet. Scan their site, or call instead."));
   for (const e of em) {
-    const a = assess({ lead: l, enrich: en, email: e, profile: profile(), meta: m, suppression: suppressSet(), sentToday: sentToday() });
+    const a = assessFor({ lead: l, enrich: en, email: e, profile: profile(), meta: m, suppression: suppressSet(), sentToday: sentToday() });
     out.push(h("div", { class: "sh-sec" }, h("b", {}, e), " ", tag(a.allowed ? (a.level === "ok" ? "OK to email" : "OK, with care") : "Blocked", a.allowed ? "" : "map"),
       a.checks.filter((c) => c.level !== "info").map((c) => h("div", { class: "warn " + (c.level === "block" ? "block" : c.level === "ok" ? "ok" : "") }, c.text)),
       h("div", { class: "actions" }, h("button", { type: "button", class: "primary", disabled: !a.allowed, onclick: () => openMail(id, e) }, "Write email"))));
   }
-  out.push(h("p", { class: "fine" }, `CASL rules built in: only published addresses, at most ${MAX_TOUCHES} emails each, opt-out line in every email. You're responsible for what you send.`));
+  const eff = effectiveMode({ profile: profile(), lead: l }), pol = policyFor(eff.mode, profile());
+  out.push(h("p", { class: "fine" }, `${eff.law} rules built in. ${eff.why} Only published addresses, address and opt-out line in every email. Up to ${pol.maxTouches} emails each, ${pol.gapsDays.join(", ")} days apart: that limit is LazyLeads' own policy, not the law's. You're responsible for what you send.`));
   const ph = phoneOf(id);
   if (ph) out.push(h("div", { class: "sec" }, h("h3", {}, "Call script"), h("div", { class: "script" }, callScript({ lead: l, scored: s, enrich: en, profile: profile() }).map((t) => h("p", {}, t)))));
   return out;
@@ -529,34 +580,54 @@ function openMail(id, preferred) {
 }
 function drawMail() {
   const c = S.mail, id = c.id, l = S.leads[id], s = S.scores[id], en = S.enrich[id] || null, m = S.meta[id] || {};
-  const a = assess({ lead: l, enrich: en, email: c.to, profile: profile(), meta: m, suppression: suppressSet(), sentToday: sentToday() });
-  const r = buildEmail({ lead: l, enrich: en, scored: s, profile: profile(), reportUrl: m.reportUrl || "", personalLine: c.personal, basis: a.basis, to: [c.to], now: new Date() });
+  const ctx = { lead: l, enrich: en, email: c.to, profile: profile(), meta: m, suppression: suppressSet(), sentToday: sentToday() };
+  const a0 = assessFor(ctx), notices = footerNotices({ profile: profile(), lead: l });
+  const r = composeOutreach({ lead: l, enrich: en, scored: s, profile: profile(), reportUrl: m.reportUrl || "", personalLine: c.personal, basis: a0.basis, to: [c.to], now: new Date(), audit: S.audit[id] || null, notices });
   const autoSubject = r.subject, cleanSubj = (v) => String(v || "").replace(/[\r\n]+/g, " ").trim();
   if (cleanSubj(c.subject)) r.subject = cleanSubj(c.subject);
+  const a = assessFor({ ...ctx, subject: r.subject, text: r.text });
   c.r = r; c.a = a;
   const ems = emailsOf(id);
   const subj = h("input", { type: "text", maxlength: "200", placeholder: autoSubject }); subj.value = r.subject;
-  subj.addEventListener("input", () => { c.subject = subj.value; c.r.subject = cleanSubj(subj.value) || autoSubject; });
+  subj.addEventListener("input", () => { c.subject = subj.value; c.r.subject = cleanSubj(subj.value) || autoSubject; recheck(); });
   const to = ems.length > 1 ? h("select", {}, ems.map((e) => h("option", { value: e }, e))) : h("input", { readonly: true, value: c.to });
   to.value = c.to; to.addEventListener("change", () => { c.to = to.value; drawMail(); });
+  const warnNodes = (x) => x.checks.filter((y) => y.level !== "info").map((y) => h("div", { class: "warn " + (y.level === "block" ? "block" : y.level === "ok" ? "ok" : "") }, y.text));
+  const warnBox = h("div", { class: "checks", "aria-live": "polite" }, warnNodes(a)), gated = [];
+  const gate = (b) => { gated.push(b); return b; };
+  // the subject or the finished text changed: run the legal checks again, and lock the send buttons if something now blocks
+  const recheck = () => { c.a = assessFor({ ...ctx, subject: c.r.subject, text: c.r.text }); warnBox.replaceChildren(...warnNodes(c.a)); gated.forEach((b) => { b.disabled = !c.a.allowed; }); };
   const per = h("textarea", { rows: 2, placeholder: "Optional: one personal line, e.g. “Loved the new patio photos.”" }); per.value = c.personal;
-  per.addEventListener("input", () => { c.personal = per.value; clearTimeout(drawMail.t); drawMail.t = setTimeout(() => { const f = $("sheetBody").querySelector("iframe"); if (f) { const b = buildEmail({ lead: l, enrich: en, scored: s, profile: profile(), reportUrl: m.reportUrl || "", personalLine: c.personal, basis: a.basis, to: [c.to], now: new Date() }); if (cleanSubj(c.subject)) b.subject = cleanSubj(c.subject); c.r = b; f.srcdoc = frame(b.html); } }, 250); });
+  per.addEventListener("input", () => { c.personal = per.value; clearTimeout(drawMail.t); drawMail.t = setTimeout(() => { const f = $("sheetBody").querySelector("iframe"); if (f) { const b = composeOutreach({ lead: l, enrich: en, scored: s, profile: profile(), reportUrl: m.reportUrl || "", personalLine: c.personal, basis: a.basis, to: [c.to], now: new Date(), audit: S.audit[id] || null, notices }); if (cleanSubj(c.subject)) b.subject = cleanSubj(c.subject); c.r = b; f.srcdoc = frame(b.html); recheck(); } }, 250); });
   $("sheetBody").replaceChildren(
     h("div", { class: "sh-head" }, h("div", {}), h("div", {}, h("h2", { id: "sheetTitle" }, "Email " + l.name), h("div", { class: "fine" }, "Review, then copy into Gmail")), h("button", { class: "x", type: "button", "aria-label": "Close", onclick: closeSheet }, "✕")),
     h("div", { class: "tp" },
-      a.checks.filter((x) => x.level !== "info").map((x) => h("div", { class: "warn " + (x.level === "block" ? "block" : x.level === "ok" ? "ok" : "") }, x.text)),
+      warnBox,
       h("label", {}, "To", to), h("label", {}, "Subject", subj), h("label", {}, "Your personal line", per),
       h("iframe", { class: "prev", sandbox: "", title: "Email preview", srcdoc: frame(r.html) }),
+      r.proof ? h("div", { class: "warn ok" }, "Proof in this email (from HindSited): " + r.proof.issue.plainEnglish) : null,
       h("p", { class: "fine" }, "Why they're getting it: " + r.reason),
       h("div", { class: "actions" },
-        h("button", { type: "button", class: "primary", disabled: !a.allowed, onclick: copyMail }, "Copy email"),
-        h("button", { type: "button", disabled: !a.allowed, onclick: () => window.open(gmailComposeUrl(c.to, c.r.subject, c.r.text), "_blank", "noopener") }, "Open in Gmail"),
-        h("button", { type: "button", class: "lime", disabled: !a.allowed, onclick: markSent }, "I sent it"),
+        gate(h("button", { type: "button", class: "primary", disabled: !a.allowed, onclick: copyMail }, "Copy email")),
+        gate(h("button", { type: "button", disabled: !a.allowed, onclick: () => openCompose("gmail") }, "Open in Gmail")),
+        gate(h("button", { type: "button", disabled: !a.allowed, onclick: () => openCompose("outlook") }, "Open in Outlook")),
+        gate(h("button", { type: "button", class: "ghost", disabled: !a.allowed, onclick: () => openCompose("outlookPersonal") }, "Outlook.com (personal)")),
+        gate(h("button", { type: "button", class: "lime", disabled: !a.allowed, onclick: markSent }, "I sent it")),
         h("button", { type: "button", class: "ghost", onclick: () => { S.mail = null; drawSheet(); } }, "Back"))));
   $("sheetBody").querySelector(".x").focus({ preventScroll: true });
 }
 const frame = (html) => `<!doctype html><meta charset="utf-8"><body style="margin:0">${html}</body>`;
+// Compose links carry the plain-text version. If it's too long for a link, optional sections are left out (never the
+// opt-out or your address); if it still won't fit, the user is sent to Copy email instead.
+function openCompose(kind) {
+  const c = S.mail; if (!c || !c.a || !c.a.allowed) return;
+  const L = composeLinks({ to: c.to, subject: c.r.subject, text: c.r.text })[kind];
+  if (!L.fits) { toast("This email is too long for a compose link. Use Copy email instead."); return; }
+  window.open(L.url, "_blank", "noopener");
+  if (L.trimmed.length) toast("Opened without: " + L.trimmed.join(", ") + " (too long for a link). Copy email keeps everything.");
+}
 async function copyMail() {
+  if (!S.mail.a || !S.mail.a.allowed) return;
   const r = S.mail.r;
   try {
     if (window.ClipboardItem) await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([r.html], { type: "text/html" }), "text/plain": new Blob([r.text], { type: "text/plain" }) })]);
@@ -580,6 +651,16 @@ function openSettings(first) {
   const inp = (k, label, ph, type = "text") => { const i = h("input", { type, placeholder: ph || "", autocomplete: "off" }); i.value = p[k] || ""; i.addEventListener("input", () => { p[k] = i.value; prev(); }); f[k] = i; return h("label", {}, label, i); };
   const area = (k, label, ph, rows = 3, get = (x) => x || "", set = (v) => v) => { const t = h("textarea", { rows, placeholder: ph || "" }); t.value = get(p[k]); t.addEventListener("input", () => { p[k] = set(t.value); prev(); }); return h("label", {}, label, t); };
   const off = h("select", {}, OFFERS.map((o) => h("option", { value: o.id }, o.label))); off.value = p.offerId; off.addEventListener("change", () => { p.offerId = off.value; prev(); });
+  // where you send from + which rules to apply (compliance.js decides what is actually enforced for each email)
+  const pick = (k, label, opts, note) => { const sel = h("select", {}, opts.map(([v, t]) => h("option", { value: v }, t))); sel.value = String(p[k] ?? opts[0][0]); sel.addEventListener("change", () => { p[k] = k === "usTouches" ? Number(sel.value) : sel.value; regionNote(); prev(); }); return h("label", {}, label, sel, note ? h("span", { class: "fine" }, note) : null); };
+  const regionNoteEl = h("p", { class: "fine", "aria-live": "polite" });
+  const regionNote = () => { const ca = effectiveMode({ profile: p, lead: { country: "ca" } }), us = effectiveMode({ profile: p, lead: { country: "us" } }), pol = policyFor(us.mode, p);
+    regionNoteEl.textContent = `Canadian businesses: ${ca.law}. U.S. businesses: ${us.law}. Follow-ups: up to ${pol.maxTouches} emails each for U.S. businesses, ${policyFor("CA_CASL", p).maxTouches} for Canadian ones. Those caps are LazyLeads policy, not law. ${senderCountry(p) === "ca" ? "You send from Canada, so CASL covers every email you send, even to the U.S." : ""}`; };
+  const regionBox = h("div", { class: "sh-sec" }, h("h3", {}, "Where you send from"),
+    pick("senderCountry", "Your country", [["", "Work it out from my address"], ["ca", "Canada"], ["us", "United States"]]),
+    pick("regionMode", "Rules for U.S. businesses", [["CA_CASL", "Canadian rules everywhere (strictest)"], ["US_CANSPAM", "U.S. rules (CAN-SPAM)"]]),
+    pick("usTouches", "Emails per U.S. business", US_TOUCH_CHOICES.map((n) => [n, `${n} emails (a first email, then follow-ups)`])), regionNoteEl);
+  regionNote();
   const hex = h("input", { placeholder: "#0b1020", "aria-label": "Brand colour hex" }); hex.value = p.accent || ""; hex.addEventListener("input", () => { p.accent = hex.value.trim(); sw(); prev(); });
   const swBox = h("div", { class: "sw" }); const sw = () => swBox.replaceChildren(...SWATCHES.map(([c, n]) => h("button", { type: "button", style: `background:${c};border-color:${c}`, "aria-label": n, "aria-pressed": String(p.accent === c), onclick: () => { p.accent = c; hex.value = c; sw(); prev(); } }))); sw();
   const att = h("input", { type: "checkbox" }); att.checked = !!p.attested; att.addEventListener("change", () => { p.attested = att.checked; p.attestedAt = att.checked ? new Date().toISOString() : null; prev(); });
@@ -627,7 +708,8 @@ function openSettings(first) {
     h("div", { class: "tp" }, magic, h("div", { class: "prof-grid" },
       h("div", {},
         h("h3", {}, "Who's sending"), inp("name", "Your name", "Sam Rivera"), inp("business", "Business name", "Rivera Photo"), inp("email", "Reply-to email", "sam@riveraphoto.ca", "email"), inp("phone", "Phone (optional)", ""), inp("website", "Website (optional)", "https://"),
-        h("label", {}, "Mailing address (required by CASL)", (() => { const i = h("input", { placeholder: "123 King St W, Toronto, ON M5H 1A1", autocomplete: "off" }); i.value = p.address || ""; i.addEventListener("input", () => { p.address = i.value; prev(); }); return i; })()),
+        h("label", {}, "Mailing address (required by CASL and CAN-SPAM)", (() => { const i = h("input", { placeholder: "123 King St W, Toronto, ON M5H 1A1", autocomplete: "off" }); i.value = p.address || ""; i.addEventListener("input", () => { p.address = i.value; prev(); }); return i; })()),
+        regionBox,
         h("h3", { class: "sec" }, "What you offer"), h("label", {}, "Type", off),
         area("pitch", "Your pitch (optional)", "Leave blank to use a ready-made one. Blank line = new paragraph. Use {business} {city} {category}.", 4),
         area("bullets", "Bullet points (optional, one per line)", "", 3),
@@ -635,7 +717,7 @@ function openSettings(first) {
         h("h3", { class: "sec" }, "Look"), h("label", {}, "Brand colour", swBox, hex), inp("logoUrl", "Logo link (optional, https://…png)", "https://"),
         area("work", "Your work (one per line: Name | https://link | short description)", "Smith Bakery site | https://smithbakery.ca | Site and photos", 4, (a) => toLines(a, true), (v) => parseLines(v, true)),
         area("cases", "Case studies (Name | https://link)", "", 3, (a) => toLines(a, false), (v) => parseLines(v, false)),
-        h("div", { class: "sh-sec" }, h("label", { class: "chk", style: "margin:0" }, att, "I'll only email businesses that publish their address, I'll honour opt-outs within 10 business days, and what I offer is relevant to them."))),
+        h("div", { class: "sh-sec" }, h("label", { class: "chk", style: "margin:0" }, att, "I'll only email businesses that publish their address, I'll honour opt-outs within 10 business days (CASL and CAN-SPAM), and what I offer is relevant to them."))),
       h("div", {}, h("h3", {}, "Live preview"), status, frameEl, h("p", { class: "fine" }, "Sample business shown. Real emails use what's found on each business's site."))),
       h("div", { class: "sh-sec" }, h("h3", {}, "Do not contact"), h("p", { class: "fine" }, "Anyone here is blocked from every email, now and later."), supp),
       h("div", { class: "actions" }, isOwnerRole() ? h("a", { class: "btn", href: "/admin/" }, "Admin") : null,
@@ -649,6 +731,26 @@ function openSettings(first) {
   prev();
 }
 
+// Export chooser: the basic list plus the CRM / audit layouts in crm-export.js. Exports what's shown (filters apply).
+function openExport() {
+  const ids = visibleIds(); if (!ids.length) { toast("Nothing to export in this view."); return; }
+  const records = ids.map((id) => ({ lead: S.leads[id], score: S.scores[id], enrich: S.enrich[id] || null, meta: S.meta[id] || {}, audit: S.audit[id] || null,
+    emails: emailsOf(id), phone: phoneOf(id), suppressed: isSuppressed(emailsOf(id)[0] || "", targetOf(id), suppressSet()),
+    log: S.log.filter((r) => r.business === S.leads[id].name && (!r.email || emailsOf(id).map((e) => e.toLowerCase()).includes(String(r.email).toLowerCase()))) }));
+  const pick = (presetId) => { const out = crmCsv(presetId, records); download(out.filename, out.text); toast(`Exported ${out.count}${out.skipped ? `. Left out ${out.skipped} on your do-not-contact list` : ""}.`); closeSheet(); };
+  S.open = null; openSheet();
+  $("sheetBody").replaceChildren(
+    h("div", { class: "sh-head" }, h("div", {}), h("div", {}, h("h2", { id: "sheetTitle" }, "Export CSV"), h("div", { class: "fine" }, `${ids.length} business${ids.length === 1 ? "" : "es"} in this view`)), h("button", { class: "x", type: "button", "aria-label": "Close", onclick: closeSheet }, "✕")),
+    h("div", { class: "tp" },
+      h("div", { class: "actions col" },
+        h("button", { type: "button", class: "primary", onclick: () => pick("full") }, CSV_PRESETS.full.label),
+        h("button", { type: "button", onclick: () => pick("hubspot") }, CSV_PRESETS.hubspot.label),
+        h("button", { type: "button", onclick: () => pick("pipedrive") }, CSV_PRESETS.pipedrive.label),
+        h("button", { type: "button", onclick: () => pick("zoho") }, CSV_PRESETS.zoho.label),
+        h("button", { type: "button", class: "ghost", onclick: () => { exportCsv(); closeSheet(); } }, "Basic list (as before)")),
+      h("p", { class: "fine" }, "CRM files leave out anyone who unsubscribed or is on your do-not-contact list. The Full Audit file keeps them, marked, as your record.")));
+  $("sheetBody").querySelector(".x").focus({ preventScroll: true });
+}
 function exportCsv() {
   const head = ["Score", "Tier", "Business", "Category", "Type", "Email", "Phone", "Website", "City", "Province", "Facebook", "Instagram", "People", "Status", "Best move", "Notes"];
   const rows = visibleIds().map((id) => { const l = S.leads[id], s = S.scores[id], en = S.enrich[id], m = S.meta[id] || {}; return [s.total, s.tier, l.name, l.catLabel, s.trackLabel, emailsOf(id).join("; "), phoneOf(id), (en && en.finalUrl) || l.website, l.city, l.province, (en && en.socials && en.socials.facebook) || l.facebook, (en && en.socials && en.socials.instagram) || l.instagram, ((en && en.people) || []).map((p) => p.name).join("; "), m.status || "New", s.bestMove.label, m.notes || ""]; });
@@ -665,7 +767,7 @@ function init() {
   });
   $("btnSettings").onclick = () => openSettings(false);
   $("btnEnrichAll").onclick = enrichVisible; $("btnStop").onclick = () => { S.stop = true; };
-  $("btnCsv").onclick = exportCsv;
+  $("btnCsv").onclick = openExport;
   $("btnLog").onclick = () => { if (!S.log.length) { toast("Nothing logged yet."); return; } download("lazyleads-consent-log.csv", csv(CONSENT_HEAD, S.log.map(consentRow))); };
   $("sheet").addEventListener("click", (e) => { if (e.target === $("sheet")) closeSheet(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("sheet").classList.contains("hidden")) closeSheet(); });

@@ -55,6 +55,32 @@ export const PROVINCES = [
   ["NS", "Nova Scotia"], ["NT", "Northwest Territories"], ["NU", "Nunavut"], ["ON", "Ontario"], ["PE", "Prince Edward Island"],
   ["QC", "Quebec"], ["SK", "Saskatchewan"], ["YT", "Yukon"],
 ];
+export const US_STATES = [
+  ["AL", "Alabama"], ["AK", "Alaska"], ["AZ", "Arizona"], ["AR", "Arkansas"], ["CA", "California"], ["CO", "Colorado"], ["CT", "Connecticut"], ["DE", "Delaware"],
+  ["DC", "District of Columbia"], ["FL", "Florida"], ["GA", "Georgia"], ["HI", "Hawaii"], ["ID", "Idaho"], ["IL", "Illinois"], ["IN", "Indiana"], ["IA", "Iowa"],
+  ["KS", "Kansas"], ["KY", "Kentucky"], ["LA", "Louisiana"], ["ME", "Maine"], ["MD", "Maryland"], ["MA", "Massachusetts"], ["MI", "Michigan"], ["MN", "Minnesota"],
+  ["MS", "Mississippi"], ["MO", "Missouri"], ["MT", "Montana"], ["NE", "Nebraska"], ["NV", "Nevada"], ["NH", "New Hampshire"], ["NJ", "New Jersey"], ["NM", "New Mexico"],
+  ["NY", "New York"], ["NC", "North Carolina"], ["ND", "North Dakota"], ["OH", "Ohio"], ["OK", "Oklahoma"], ["OR", "Oregon"], ["PA", "Pennsylvania"], ["RI", "Rhode Island"],
+  ["SC", "South Carolina"], ["SD", "South Dakota"], ["TN", "Tennessee"], ["TX", "Texas"], ["UT", "Utah"], ["VT", "Vermont"], ["VA", "Virginia"], ["WA", "Washington"],
+  ["WV", "West Virginia"], ["WI", "Wisconsin"], ["WY", "Wyoming"],
+];
+// Countries LazyLeads searches. wide = the whole-country search area (OpenStreetMap relation; bbox is [south, north, west, east]).
+export const COUNTRIES = {
+  ca: { code: "ca", name: "Canada", regionWord: "province", regions: PROVINCES, anywhere: "Anywhere in Canada",
+    wide: { label: "all of Canada", osmType: "relation", osmId: 1428125, area: 3601428125, lat: 56.1, lon: -106.3, bbox: [41.6, 83.2, -141.1, -52.6], province: "", country: "ca" } },
+  us: { code: "us", name: "United States", regionWord: "state", regions: US_STATES, anywhere: "Anywhere in the United States",
+    wide: { label: "all of the United States", osmType: "relation", osmId: 148838, area: 3600148838, lat: 39.8, lon: -98.6, bbox: [24.4, 49.4, -125.0, -66.9], province: "", country: "us" } },
+};
+export const countryOf = (c) => COUNTRIES[String(c || "").toLowerCase()] || COUNTRIES.ca;
+export const regionName = (code, country = "ca") => (countryOf(country).regions.find((p) => p[0] === String(code || "").toUpperCase()) || [])[1] || "";
+// "ON", "Ontario", "CA-ON" (Nominatim's ISO code) -> "ON"; works for US states too.
+export function regionCode(nameOrCode, country = "ca") {
+  const s = String(nameOrCode || "").trim().toLowerCase().replace(/^(ca|us)-/, "");
+  if (!s) return "";
+  if (String(country).toLowerCase() !== "us") return provinceCode(s);
+  const hit = US_STATES.find((p) => p[0].toLowerCase() === s || p[1].toLowerCase() === s);
+  return hit ? hit[0] : "";
+}
 export const provinceName = (code) => (PROVINCES.find((p) => p[0] === String(code || "").toUpperCase()) || [])[1] || "";
 export function provinceCode(nameOrCode) {
   const s = String(nameOrCode || "").trim().toLowerCase();

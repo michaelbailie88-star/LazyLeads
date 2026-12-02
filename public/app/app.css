@@ -99,3 +99,10 @@ body{background:linear-gradient(180deg,#FFF8DC 0,var(--paper) 280px)}
 .plan ul{padding-left:1.1em;margin:.4em 0 1em}.plan .btn{display:block;text-align:center}
 
 .search select:disabled,.search input:disabled{opacity:.45;cursor:not-allowed}.saverow{margin:.2em 0 .4em}.saved{display:inline-flex;align-items:center;gap:2px}.saved .x{min-height:36px;padding:.25em .6em}
+
+/* HindSited proof on the prospect card */
+.hs-proof h3{margin-bottom:.2em}.hs-badges{display:grid;gap:6px;margin:8px 0 10px}
+.hs-badge{display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border-radius:8px;font-size:.92rem;background:var(--warnbg);border-left:4px solid var(--warm)}
+.hs-badge.high{background:#FDE8E6;border-left-color:var(--bad)}.hs-badge.low{background:#EEF2F0;border-left-color:#8A9A92}
+.hs-sev{flex:none;font-size:.72rem;font-weight:800;text-transform:uppercase;letter-spacing:.04em;padding:2px 6px;border-radius:6px;background:rgba(0,0,0,.07);margin-top:1px}
+.actions.col{flex-direction:column;align-items:stretch}

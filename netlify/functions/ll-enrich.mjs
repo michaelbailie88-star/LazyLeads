@@ -20,7 +20,7 @@ function errKind(e) {
   return "unreachable";
 }
 
-export async function enrich(rawUrl, { fetcher = safeFetch, now = new Date(), allowPrivate = false } = {}) {
+export async function enrich(rawUrl, { fetcher = safeFetch, now = new Date(), allowPrivate = false, extended = false } = {}) {
   const started = Date.now();
   const left = () => Math.max(1500, 8500 - (Date.now() - started));
   let url;
@@ -59,7 +59,7 @@ export async function enrich(rawUrl, { fetcher = safeFetch, now = new Date(), al
   signals.redirected = home.hops > 0;
 
   const pages = [{ page: "/", html, text }];
-  const extra = discoverContactPages(html, finalUrl);
+  const extra = discoverContactPages(html, finalUrl, { extended });
   const budget = left();
   if (extra.length && budget > 2000) {
     const results = await Promise.allSettled(extra.map((u) => fetcher(u, { timeoutMs: Math.min(4000, budget - 500), maxBytes: 400000, allowPrivate })));
@@ -97,8 +97,9 @@ export default async (req) => {
   if (quotaLeft(auth) <= 0) return J({ error: "You've used all your scans for this month.", quota: auth.quota }, 429);
   let body; try { body = await req.json(); } catch { return J({ error: "Bad request." }, 400); }
   try {
-    const out = await enrich(body && body.url);
-    if (auth.role === "user" && out.status !== "bad_url" && out.status !== "blocked_host") out.quota = await recordUse(auth).catch(() => auth.quota);
+    const out = await enrich(body && body.url, { extended: !!body && body.discovery === "extended" });
+    let host = ""; try { host = normalizeUrl(body && body.url).hostname; } catch { /* bad_url: nothing is charged */ }
+    if (auth.role === "user" && out.status !== "bad_url" && out.status !== "blocked_host") out.quota = await recordUse(auth, 1, new Date(), host).catch(() => auth.quota);
     else if (auth.role === "user") out.quota = auth.quota;
     return J(out);
   } catch (e) { return J({ status: "error", error: "Could not check that site." }, 502); }

@@ -41,8 +41,13 @@ export function basisSentence(basis, lead, offerLabel) {
   return "";
 }
 
-// ctx: { lead, enrich, email, profile, meta, suppression, sentToday, now }
-export function assess({ lead, enrich, email, profile, meta = {}, suppression, sentToday = 0, now = new Date() }) {
+// ctx: { lead, enrich, email, profile, meta, suppression, sentToday, now, policy }
+// policy (optional, from compliance.js): { maxTouches, gapDays, strictGap, law } - without it, the original CASL defaults apply
+// (2 emails, 4 days apart, waiting is a warning). With strictGap the wait between emails is required, not just advised.
+export function assess({ lead, enrich, email, profile, meta = {}, suppression, sentToday = 0, now = new Date(), policy = null }) {
+  const maxTouches = policy && Number.isFinite(policy.maxTouches) ? policy.maxTouches : MAX_TOUCHES;
+  const gapDays = policy && Number.isFinite(policy.gapDays) ? policy.gapDays : FOLLOWUP_WAIT_DAYS;
+  const law = (policy && policy.law) || "CASL";
   const checks = []; const add = (id, level, text) => checks.push({ id, level, text });
   const host = hostOf((enrich && (enrich.finalUrl || enrich.site)) || lead.website || "");
   const basis = consentBasis(enrich, email, lead);
@@ -53,8 +58,8 @@ export function assess({ lead, enrich, email, profile, meta = {}, suppression, s
   if (!email) add("email", "block", "No email address to use.");
   if (isSuppressed(email, host, suppression)) add("suppressed", "block", "On your do-not-contact list. Never email them.");
   if (STOP_STATUSES.has(meta.status)) add("status", "block", `Marked "${meta.status}". Do not email again.`);
-  if (enrich && enrich.signals && enrich.signals.noSolicit) add("nosolicit", "block", "Their site says no unsolicited messages. CASL consent doesn't apply: don't email.");
-  if (touches >= MAX_TOUCHES) add("touches", "block", `You've already emailed them ${touches} times. Stop here: more is how people get flagged.`);
+  if (enrich && enrich.signals && enrich.signals.noSolicit) add("nosolicit", "block", law.startsWith("CASL") ? "Their site says no unsolicited messages. CASL consent doesn't apply: don't email." : "Their site says no unsolicited messages. Respect it: don't email.");
+  if (touches >= maxTouches) add("touches", "block", `You've already emailed them ${touches} time${touches === 1 ? "" : "s"}. Stop here: more is how people get flagged.`);
   if (basis.type === "none" && email) add("basis", "block", "This address wasn't published by the business anywhere LazyLeads could see. Guessed addresses aren't allowed.");
   if (basis.type === "map-listing") {
     if (meta.confirmedPublic && meta.confirmedPublic[String(email).toLowerCase()]) add("basis", "warn", "Address comes from the map listing only. You confirmed it is the business's published contact.");
@@ -63,9 +68,9 @@ export function assess({ lead, enrich, email, profile, meta = {}, suppression, s
   if (basis.type === "own-site") add("basis", "ok", `Published on their own site (${basis.host}). Implied consent applies if your message is relevant to their business.`);
   if (basis.type === "other-domain-on-site") add("basis", "ok", `Published on their site (${basis.host}), on a different domain. Fine for business contact.`);
   if (basis.freeMail) add("freemail", "warn", "It's a personal-style address (Gmail, Outlook…). It's published on their site, but double-check it's their business inbox.");
-  if (touches === 1 && meta.emailedAt) {
+  if (touches >= 1 && touches < maxTouches && meta.emailedAt) {
     const days = (now - new Date(meta.emailedAt)) / 86400000;
-    if (days < FOLLOWUP_WAIT_DAYS) add("wait", "warn", `You emailed them ${Math.max(0, Math.floor(days))} day(s) ago. Give it at least ${FOLLOWUP_WAIT_DAYS} days before following up.`);
+    if (days < gapDays) add("wait", policy && policy.strictGap ? "block" : "warn", `You emailed them ${Math.max(0, Math.floor(days))} day(s) ago. Wait at least ${gapDays} days before following up.`);
   }
   if (sentToday >= DAILY_SOFT_LIMIT) add("pace", "warn", `You've already sent ${sentToday} today. Over about ${DAILY_SOFT_LIMIT} cold emails a day from a personal inbox gets you flagged as spam. Pause until tomorrow.`);
   add("relevance", "info", "Only send if your offer is relevant to what their business does. You confirmed this in your profile.");
@@ -74,10 +79,12 @@ export function assess({ lead, enrich, email, profile, meta = {}, suppression, s
 }
 
 export function consentRecord({ lead, enrich, email, assessment, subject, profile, now = new Date() }) {
-  return { type: "email", email, business: lead.name, basis: assessment.basis.type, sourceUrl: assessment.basis.sourceUrl, sentAt: now.toISOString(), subject, sender: `${profile.name}, ${profile.business}`, address: profile.address };
+  return { type: "email", email, business: lead.name, basis: assessment.basis.type, sourceUrl: assessment.basis.sourceUrl, sentAt: now.toISOString(), subject, sender: `${profile.name}, ${profile.business}`, address: profile.address,
+    law: assessment.law || "CASL", country: (lead.country || "ca").toUpperCase() };
 }
-export function unsubscribeRecord({ lead, email, now = new Date() }) {
-  return { type: "unsubscribe", email, business: lead.name, basis: "", sourceUrl: "", sentAt: now.toISOString(), subject: "", sender: "", address: "" };
+// honourBy: the latest date the opt-out may take effect under CASL / CAN-SPAM (10 business days). LazyLeads applies it at once.
+export function unsubscribeRecord({ lead, email, now = new Date(), law = "CASL", honourBy = "" }) {
+  return { type: "unsubscribe", email, business: lead.name, basis: "", sourceUrl: "", sentAt: now.toISOString(), subject: "", sender: "", address: "", law, country: (lead.country || "ca").toUpperCase(), status: "Suppressed (applied immediately)", honourBy };
 }
-export const CONSENT_HEAD = ["Type", "Date", "Business", "Email", "How we know it's published", "Source page", "Subject", "Sent by"];
-export const consentRow = (r) => [r.type, r.sentAt, r.business, r.email, r.basis, r.sourceUrl, r.subject, r.sender];
+export const CONSENT_HEAD = ["Type", "Date", "Business", "Email", "How we know it's published", "Source page", "Subject", "Sent by", "Law", "Country", "Opt-out status", "Opt-out honour-by"];
+export const consentRow = (r) => [r.type, r.sentAt, r.business, r.email, r.basis, r.sourceUrl, r.subject, r.sender, r.law || "CASL", r.country || "CA", r.status || "", r.honourBy || ""];

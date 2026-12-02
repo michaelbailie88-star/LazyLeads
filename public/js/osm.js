@@ -1,26 +1,30 @@
 // Free, key-less search over OpenStreetMap: Nominatim (place lookup) + Overpass (businesses).
 // Both allow browser (CORS) requests, so searching costs nothing and needs no server.
-import { CATEGORIES, categoryById, provinceCode, provinceName } from "./categories.js";
+import { CATEGORIES, categoryById, provinceCode, provinceName, countryOf, regionName, regionCode } from "./categories.js";
 
 export const NOMINATIM = "https://nominatim.openstreetmap.org/search";
 export const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
 
-export function placeQuery(where, province) {
+// country: "ca" (default) or "us". A US ZIP code works as the place ("94103").
+export function placeQuery(where, province, country = "ca") {
   const w = String(where || "").trim();
-  const pn = province ? provinceName(province) : "";
-  return [w, pn, "Canada"].filter(Boolean).join(", ");
+  const pn = province ? regionName(province, country) : "";
+  return [w, pn, countryOf(country).name].filter(Boolean).join(", ");
 }
-export function nominatimUrl(where, province) {
-  const p = new URLSearchParams({ q: placeQuery(where, province), format: "jsonv2", addressdetails: "1", limit: "6", countrycodes: "ca", "accept-language": "en" });
+export function nominatimUrl(where, province, country = "ca") {
+  const p = new URLSearchParams({ q: placeQuery(where, province, country), format: "jsonv2", addressdetails: "1", limit: "6", countrycodes: countryOf(country).code, "accept-language": "en" });
   return `${NOMINATIM}?${p}`;
 }
-// Keep only genuine places inside Canada, best first. If a province was chosen, it must match.
-export function pickPlaces(results, province) {
-  const want = province ? provinceName(province).toLowerCase() : "";
-  const ok = (results || []).filter((r) => r && r.lat && r.lon && (!want || String((r.address && r.address.state) || "").toLowerCase() === want || (want === "quebec" && /qu[eé]bec/i.test((r.address && r.address.state) || ""))));
+const stateOf = (r, country) => regionCode((r.address && (r.address["ISO3166-2-lvl4"] || r.address.state)) || "", country);
+// Keep only genuine places inside the chosen country, best first. If a province/state was chosen, it must match.
+export function pickPlaces(results, province, country = "ca") {
+  const cc = countryOf(country).code;
+  const want = province ? regionName(province, cc).toLowerCase() : "";
+  const ok = (results || []).filter((r) => r && r.lat && r.lon && (!r.address || !r.address.country_code || r.address.country_code === cc) &&
+    (!want || stateOf(r, cc) === String(province).toUpperCase() || String((r.address && r.address.state) || "").toLowerCase() === want || (want === "quebec" && /qu[eé]bec/i.test((r.address && r.address.state) || ""))));
   const rank = (r) => (r.osm_type === "relation" ? 2 : 0) + (/^(boundary|place)$/.test(r.category || r.class || "") ? 1 : 0);
   return ok.map((r, i) => ({ r, i })).sort((a, b) => rank(b.r) - rank(a.r) || a.i - b.i).map((x) => ({
-    label: String(r_label(x.r)), osmType: x.r.osm_type, osmId: x.r.osm_id, lat: +x.r.lat, lon: +x.r.lon, province: provinceCode((x.r.address && x.r.address.state) || ""), city: (x.r.address && (x.r.address.city || x.r.address.town || x.r.address.village || x.r.address.municipality || x.r.address.county)) || x.r.name || "",
+    label: String(r_label(x.r)), osmType: x.r.osm_type, osmId: x.r.osm_id, lat: +x.r.lat, lon: +x.r.lon, province: stateOf(x.r, cc), country: cc, city: (x.r.address && (x.r.address.city || x.r.address.town || x.r.address.village || x.r.address.municipality || x.r.address.county)) || x.r.name || "",
     bbox: Array.isArray(x.r.boundingbox) && x.r.boundingbox.length === 4 ? x.r.boundingbox.map(Number) : null, // [south, north, west, east]
     area: x.r.osm_type === "relation" && /^(boundary|place)$/.test(x.r.category || x.r.class || "") ? 3600000000 + Number(x.r.osm_id) : null,
   }));
@@ -143,7 +147,8 @@ export function parseElements(elements, { cats = [], place, towns = [], cityFall
       website, phone: fmtPhone(t.phone || t["contact:phone"] || ""), email: first(t.email || t["contact:email"]).toLowerCase(),
       facebook: normSocial(t["contact:facebook"] || t.facebook, "https://facebook.com/"), instagram: normSocial(t["contact:instagram"] || t.instagram, "https://instagram.com/"),
       street: [t["addr:housenumber"], t["addr:street"]].filter(Boolean).join(" "), city: t["addr:city"] || (cityFallback && place && place.city) || "", cityNear: false,
-      province: provinceCode(t["addr:province"] || t["addr:state"] || "") || (place && place.province) || "", postcode: t["addr:postcode"] || "",
+      province: regionCode(t["addr:province"] || t["addr:state"] || "", (place && place.country) || "ca") || (place && place.province) || "", postcode: t["addr:postcode"] || "",
+      country: (place && place.country) || "ca",
       hours: t.opening_hours || "", brand: t.brand || t["brand:wikidata"] || t["brand:wikipedia"] || "", operator: t.operator || t.owner || "",
       source: "OpenStreetMap",
     };
@@ -158,11 +163,11 @@ export function parseElements(elements, { cats = [], place, towns = [], cityFall
   return [...out.values()];
 }
 
-export async function geocode(where, province, fetcher = fetch) {
-  const r = await fetcher(nominatimUrl(where, province), { headers: { accept: "application/json" } });
+export async function geocode(where, province, fetcher = fetch, country = "ca") {
+  const r = await fetcher(nominatimUrl(where, province, country), { headers: { accept: "application/json" } });
   if (!r.ok) throw new Error("Place lookup failed (" + r.status + "). Try again in a moment.");
-  const places = pickPlaces(await r.json(), province);
-  if (!places.length) throw new Error("Couldn't find that place in Canada. Check the spelling or pick a province.");
+  const places = pickPlaces(await r.json(), province, country);
+  if (!places.length) throw new Error(`Couldn't find that place in ${countryOf(country).name === "United States" ? "the United States" : countryOf(country).name}. Check the spelling or pick a ${countryOf(country).regionWord}.`);
   return places;
 }
 export async function overpass(query, fetcher = fetch) {
