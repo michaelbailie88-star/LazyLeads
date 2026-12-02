@@ -3,7 +3,9 @@
 import { CATEGORIES, categoryById, provinceCode, provinceName, countryOf, regionName, regionCode } from "./categories.js";
 
 export const NOMINATIM = "https://nominatim.openstreetmap.org/search";
-export const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
+// Public mirrors, tried in rotation. The third (a slower, Russia-hosted public mirror) only ever sees the map query itself
+// (a bounding box and business tags), never anything about the user. It keeps searches working when the first two are down.
+export const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"];
 
 // country: "ca" (default) or "us". A US ZIP code works as the place ("94103").
 export function placeQuery(where, province, country = "ca") {
@@ -207,7 +209,9 @@ function makePiece({ fetcher, endpoints, attemptMs, hedgeMs, live }) {
         .catch((e) => { if (e && e.name === "AbortError") big = true; else err = e; pending--; if (done) return; if (started < endpoints.length) launch(); else if (pending === 0) finish({ fail: true, big, err }); })
         .finally(() => { if (timer) clearTimeout(timer); });
     };
-    launch(); if (!done && endpoints.length > 1) hedge = setTimeout(launch, hedgeMs);
+    // slow or hung server: after each hedgeMs wait, also try the next mirror, until all have been tried (first answer wins)
+    const hedgeNext = () => { if (done || started >= endpoints.length) return; launch(); hedge = setTimeout(hedgeNext, hedgeMs); };
+    launch(); if (!done && endpoints.length > 1) hedge = setTimeout(hedgeNext, hedgeMs);
   });
 }
 const busyErr = () => new Error("The map servers are busy right now. Wait a minute and search again.");
