@@ -1,5 +1,6 @@
 import { CATEGORIES, CATEGORY_GROUPS, categoryById, COUNTRIES, countryOf, regionName } from "../js/categories.js";
 import { resolve, related } from "../js/intent.js";
+import { socialUrl, presenceOf, tally, matchesPresence, PRESENCE_FILTERS } from "../js/presence.js";
 import { geocode, overpassTiled, nominatimFallback, bigTowns, fetchTowns, parseElements, normName } from "../js/osm.js";
 import { scoreLead, markMultiLocation, hostOf, TIER_ORDER, siteFindings } from "../js/score.js";
 import { buildEmail, callScript, hindsitedLink } from "../js/email.js";
@@ -184,13 +185,14 @@ function initForm() {
   fillRegions(); ctry.addEventListener("change", () => { fillRegions(); ex(); });
   const cat = $("category"); cat.append(h("option", { value: "" }, "Anything (use the box)"));
   for (const g of CATEGORY_GROUPS) { const og = h("optgroup", { label: g }); CATEGORIES.filter((c) => c.group === g).forEach((c) => og.append(h("option", { value: c.id }, c.label))); cat.append(og); }
+  const fp = $("fPresence"); PRESENCE_FILTERS.forEach(([v, t]) => fp.append(h("option", { value: v }, t)));
   const fs = $("fStatus"); STATUSES.forEach((s) => fs.append(h("option", { value: s }, s)));
   const ex = () => { syncForm(); const i = inputs(), p = resolve({ text: i.text, catId: i.catId }); $("explain").textContent = "Searching: " + p.label; drawWideNote(); };
   for (const id of ["keyword", "where"]) $(id).addEventListener("input", ex); for (const id of ["category", "province", "scope"]) $(id).addEventListener("change", ex); ex();
   $("btnSave").addEventListener("click", saveSearch); drawSaved();
   $("vBiz").addEventListener("click", () => { S.view = "biz"; renderList(); }); $("vScans").addEventListener("click", () => { S.view = "scans"; renderList(); }); $("vPipe").addEventListener("click", () => { S.view = "pipe"; renderList(); });
   $("searchForm").addEventListener("submit", (e) => { e.preventDefault(); runSearch(0); });
-  for (const id of ["fTier", "fStatus", "fEmail", "fHide"]) $(id).addEventListener("change", renderList);
+  for (const id of ["fTier", "fStatus", "fPresence", "fEmail", "fHide"]) $(id).addEventListener("change", renderList);
 }
 // The province / state list follows the chosen country.
 function fillRegions(keep = "") {
@@ -332,13 +334,14 @@ function drawNudge(n, plan, sc) {
 const emailsOf = (id) => { const l = S.leads[id], en = S.enrich[id]; return [...new Set([...(((en && en.emails) || []).map((e) => e.email)), l.email].filter(Boolean))]; };
 const phoneOf = (id) => { const l = S.leads[id], en = S.enrich[id]; return l.phone || (en && en.phones && en.phones[0] && en.phones[0].phone) || ""; };
 function visibleIds() {
-  const ti = $("fTier").value, st = $("fStatus").value, em = $("fEmail").checked, hide = $("fHide").checked;
+  const ti = $("fTier").value, st = $("fStatus").value, pf = $("fPresence").value, em = $("fEmail").checked, hide = $("fHide").checked;
   const rank = { hot: ["hot"], warm: ["hot", "warm"], cool: ["hot", "warm", "cool"] };
   return S.ids.filter((id) => S.leads[id] && S.scores[id]).filter((id) => {
     const s = S.scores[id], m = S.meta[id] || {};
     if (ti && !rank[ti].includes(s.tier)) return false;
     if (st && (m.status || "New") !== st) return false;
     if (em && !emailsOf(id).length) return false;
+    if (pf && !matchesPresence(presenceOf(S.leads[id], S.enrich[id]), pf)) return false;
     if (hide && s.tier === "skip") return false;
     return true;
   }).sort((a, b) => TIER_ORDER[S.scores[a].tier] - TIER_ORDER[S.scores[b].tier] || S.scores[b].total - S.scores[a].total);
@@ -382,10 +385,18 @@ function renderScans() {
       ...body, h("div", { class: "actions" }, h("button", { type: "button", class: "sm primary", onclick: () => openCard(id) }, "Open full card"))));
   }
 }
+// Tally of everything in this search (not just what the filters show). Tap a group to filter to it.
+function drawTally() {
+  const box = $("tally"), all = S.ids.filter((id) => S.leads[id]).map((id) => presenceOf(S.leads[id], S.enrich[id])), t = tally(all), cur = $("fPresence").value;
+  box.replaceChildren(); if (!all.length) return;
+  const chip = (label, n, val) => h("button", { type: "button", class: "tchip" + (cur === val ? " on" : ""), "aria-pressed": String(cur === val), onclick: () => { $("fPresence").value = cur === val ? "" : val; renderList(); } }, label + " ", h("b", {}, n));
+  box.append(chip("No website", t.nosite, "nosite"), chip("Social only", t.social, "social"), chip("Nothing online", t.none, "none"), chip("Has website", t.site, "site"),
+    h("div", { class: "fine tdet" }, `Facebook pages ${t.anyFb} · Instagram ${t.anyIg} · no website but social: Facebook only ${t.fbOnly}, Instagram only ${t.igOnly}, both ${t.both}`));
+}
 function renderList() {
   drawViews(); if (S.view === "scans") renderScans(); if (S.view === "pipe") renderPipeline();
   const ids = visibleIds(), box = $("list"); box.replaceChildren();
-  $("count").textContent = `${ids.length} shown of ${S.ids.length}`;
+  $("count").textContent = `${ids.length} shown of ${S.ids.length}`; drawTally();
   for (const id of ids) {
     const l = S.leads[id], s = S.scores[id], m = S.meta[id] || {}, en = S.enrich[id], ems = emailsOf(id), ph = phoneOf(id);
     const soc = l.facebook || l.instagram || (en && en.socials && Object.keys(en.socials).length);
@@ -537,12 +548,28 @@ function tabContact(id, l, s, en, m, site) {
     const cb = h("input", { type: "checkbox" }); cb.checked = !!m.noSiteConfirmed; cb.addEventListener("change", () => { setMeta(id, { noSiteConfirmed: cb.checked }); drawSheet(); });
     const q = encodeURIComponent(`${l.name} ${l.city} ${l.province}`);
     out.push(h("div", { class: "sh-sec" }, h("h3", {}, "Do they really have no website?"), h("label", { class: "chk" }, cb, "I checked: no website of their own"),
-      h("div", { class: "actions" }, link("https://www.google.com/search?q=" + q, "Google them", { class: "btn sm" }), link("https://www.facebook.com/search/top?q=" + q, "Search Facebook", { class: "btn sm" }))));
+      h("div", { class: "actions" }, link("https://www.google.com/search?q=" + q, "Google them", { class: "btn sm" }), link("https://www.facebook.com/search/top?q=" + q, "Search Facebook", { class: "btn sm" }), link("https://www.google.com/search?q=" + encodeURIComponent(`site:instagram.com ${l.name} ${l.city}`), "Search Instagram", { class: "btn sm" })),
+      socialPaste(id)));
   }
   out.push(h("div", { class: "actions" }, l.lat != null ? link(`https://www.openstreetmap.org/?mlat=${l.lat}&mlon=${l.lon}#map=17/${l.lat}/${l.lon}`, "Open map", { class: "btn sm" }) : null,
     h("button", { type: "button", class: "sm danger", onclick: () => neverContact(id) }, "Never contact"),
     h("button", { type: "button", class: "sm danger", onclick: () => unsubscribed(id) }, "They asked to unsubscribe")));
   return out;
+}
+// Paste a Facebook or Instagram page you found; saved on the lead so it counts in the tally and feeds the messages.
+function socialPaste(id) {
+  const l = S.leads[id], msg = h("div", { class: "fine" }, "Found their page? Paste the link or @handle.");
+  const row = (kind, label) => {
+    const inp = h("input", { type: "text", placeholder: label + " link or @handle", "aria-label": label + " page", autocomplete: "off" }); inp.value = l[kind] || "";
+    const btn = h("button", { type: "button", class: "sm", onclick: () => {
+      if (!inp.value.trim()) { l[kind] = ""; save_(); return; }
+      const u = socialUrl(kind, inp.value); if (!u) { msg.textContent = `That doesn't look like a ${label} page. Paste the page link (${kind}.com/theirname) or their @handle.`; msg.classList.add("bad"); return; }
+      l[kind] = u; inp.value = u; save_();
+    } }, "Save");
+    const save_ = () => { save(); msg.classList.remove("bad"); msg.textContent = l[kind] ? `${label} saved.` : `${label} removed.`; renderList(); };
+    return h("div", { class: "pasterow" }, inp, btn);
+  };
+  return h("div", {}, row("facebook", "Facebook"), row("instagram", "Instagram"), msg);
 }
 function targetOf(id) { const l = S.leads[id], en = S.enrich[id]; return hostOf((en && (en.finalUrl || en.site)) || l.website || "") || (emailsOf(id)[0] || "").toLowerCase(); }
 function neverContact(id) { const t = targetOf(id); if (!t) { toast("Nothing to add."); return; } if (!S.suppress.includes(t)) S.suppress.push(t); save(); rescoreAll(); renderList(); drawSheet(); toast("Added to do-not-contact: " + t); }
