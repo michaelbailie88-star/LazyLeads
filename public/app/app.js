@@ -10,9 +10,12 @@ import { consentRecord, unsubscribeRecord, CONSENT_HEAD, consentRow, isSuppresse
 import { assessFor, effectiveMode, policyFor, footerNotices, suggestMode, optOutDeadline, discoveryFor, senderCountry, regionModeOf, MODES, US_TOUCH_CHOICES } from "../js/compliance.js";
 import { csv } from "../js/util.js";
 import { SENDER } from "../js/config.js";
+import { STAGES, createPipeline, idbBackend, stageForStatus, statusForStage, dueText } from "../js/pipeline-store.js";
+import { PROVIDERS as AI, PROVIDER_IDS as AI_IDS, keyStore, maskKey, validKey, draftOpener } from "../js/byok-ai.js";
 import { fetchAudit, mergeAudit, renderAudit, waitingForSpeed, SPEED_POLL_MS } from "../js/hindsited-bridge.js";
 
 const $ = (id) => document.getElementById(id);
+const isEmailAddr = (s) => /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(String(s || "").trim());
 const STATUSES = ["New", "Emailed", "Called", "Replied", "Meeting", "Won", "Not interested", "Unsubscribed"];
 const store = {
   get(k, d) { try { const v = localStorage.getItem("ll2_" + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
@@ -171,6 +174,7 @@ async function enter(cred) {
   if (!S.profile) { S.profile = isOwnerRole() ? ownerProfile() : emptyProfile(); store.set("profile", S.profile); if (!isOwnerRole()) openSettings(true); }
   $("country").value = senderCountry(profile()); fillRegions(); $("country").dispatchEvent(new Event("change")); // the search starts in the country you send from
   rescoreAll(); if (S.ids.length) { $("results").classList.remove("hidden"); renderList(); }
+  countPipe().catch(() => {});
   if (new URLSearchParams(location.search).get("paid")) pollPaid();
 }
 
@@ -184,7 +188,7 @@ function initForm() {
   const ex = () => { syncForm(); const i = inputs(), p = resolve({ text: i.text, catId: i.catId }); $("explain").textContent = "Searching: " + p.label; drawWideNote(); };
   for (const id of ["keyword", "where"]) $(id).addEventListener("input", ex); for (const id of ["category", "province", "scope"]) $(id).addEventListener("change", ex); ex();
   $("btnSave").addEventListener("click", saveSearch); drawSaved();
-  $("vBiz").addEventListener("click", () => { S.view = "biz"; renderList(); }); $("vScans").addEventListener("click", () => { S.view = "scans"; renderList(); });
+  $("vBiz").addEventListener("click", () => { S.view = "biz"; renderList(); }); $("vScans").addEventListener("click", () => { S.view = "scans"; renderList(); }); $("vPipe").addEventListener("click", () => { S.view = "pipe"; renderList(); });
   $("searchForm").addEventListener("submit", (e) => { e.preventDefault(); runSearch(0); });
   for (const id of ["fTier", "fStatus", "fEmail", "fHide"]) $(id).addEventListener("change", renderList);
 }
@@ -329,10 +333,10 @@ function scanIds() {
 }
 function drawViews() {
   const n = scanIds().length, scanned = Object.keys(S.enrich).filter((id) => S.leads[id]).length, left = S.session ? (isOwnerRole() ? "unlimited" : quotaLeft()) : 0;
-  $("vBiz").setAttribute("aria-selected", S.view === "biz"); $("vScans").setAttribute("aria-selected", S.view === "scans");
-  $("nBiz").textContent = S.ids.length; $("nScans").textContent = n;
+  $("vBiz").setAttribute("aria-selected", S.view === "biz"); $("vScans").setAttribute("aria-selected", S.view === "scans"); $("vPipe").setAttribute("aria-selected", S.view === "pipe");
+  $("nBiz").textContent = S.ids.length; $("nScans").textContent = n; $("nPipe").textContent = pipeN || "";
   const sl = searchesLeft(); $("scanStat").textContent = `${S.ids.length} found · ${scanned} scanned · ${left} scans left` + (sl != null ? ` · ${sl} search${sl === 1 ? "" : "es"} left` : "");
-  $("list").classList.toggle("hidden", S.view !== "biz"); $("scanList").classList.toggle("hidden", S.view !== "scans"); $("fDetails").classList.toggle("hidden", S.view !== "biz");
+  $("list").classList.toggle("hidden", S.view !== "biz"); $("scanList").classList.toggle("hidden", S.view !== "scans"); $("pipeList").classList.toggle("hidden", S.view !== "pipe"); $("fDetails").classList.toggle("hidden", S.view !== "biz");
 }
 const ago = (t) => { if (!t) return ""; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago"; };
 function renderScans() {
@@ -362,7 +366,7 @@ function renderScans() {
   }
 }
 function renderList() {
-  drawViews(); if (S.view === "scans") renderScans();
+  drawViews(); if (S.view === "scans") renderScans(); if (S.view === "pipe") renderPipeline();
   const ids = visibleIds(), box = $("list"); box.replaceChildren();
   $("count").textContent = `${ids.length} shown of ${S.ids.length}`;
   for (const id of ids) {
@@ -403,7 +407,7 @@ async function auditLead(id, force) {
   if (S.audit[id] && !force && !waitingForSpeed(S.audit[id])) return S.audit[id];
   const acct = store.get("owner", null);
   S.auditState[id] = "loading"; if (S.open === id) drawSheet();
-  const r = await fetchAudit(l.website, { headers: headers() });
+  const pr = profile(); const r = await fetchAudit(l.website, { headers: headers(), notify: pr.notifyOpen !== false && isEmailAddr(pr.email) ? pr.email.trim() : "", biz: l.name });
   if (store.get("owner", null) !== acct) return null; // signed into another account meanwhile
   if (!r.ok) { S.auditState[id] = { error: r.error }; if (r.status === 429) showUpgrade("scans"); if (S.open === id) drawSheet(); return null; }
   delete S.auditState[id];
@@ -443,7 +447,7 @@ async function enrichVisible() {
 let lastFocus = null;
 function openSheet() { $("sheet").querySelector(".panel").scrollTop = 0; lastFocus = document.activeElement; $("sheet").classList.remove("hidden"); document.body.style.overflow = "hidden"; }
 function closeSheet() { $("sheet").querySelector(".panel").classList.remove("wide"); S.open = null; S.mail = null; $("sheet").classList.add("hidden"); document.body.style.overflow = ""; $("sheetBody").replaceChildren(); if (lastFocus && lastFocus.focus) lastFocus.focus(); }
-function setMeta(id, patch) { S.meta[id] = { ...(S.meta[id] || {}), ...patch }; save(); rescore(id); renderList(); }
+function setMeta(id, patch) { S.meta[id] = { ...(S.meta[id] || {}), ...patch }; save(); rescore(id); renderList(); if ("status" in patch || "tracked" in patch) pipeSync().then(() => { if (S.view === "pipe") renderList(); }); }
 const sentToday = () => { const d = new Date().toDateString(); return S.log.filter((r) => r.type === "email" && new Date(r.sentAt).toDateString() === d).length; };
 
 async function openCard(id) {
@@ -485,7 +489,8 @@ function tabOverview(id, l, s, en, m) {
     h("div", { class: "sec" }, h("h3", {}, "How the score adds up"), part("Need", s.parts.need, 45), part("Value", s.parts.value, 20), part("Timing", s.parts.timing, 10), part("Reach", s.parts.reach, 25)),
     h("div", { class: "sec" }, h("h3", {}, "Why"), s.reasons.map((r) => h("div", { class: "reason" }, h("span", {}, r.text), h("b", {}, (r.pts > 0 ? "+" : "") + r.pts)))),
     s.season.label ? h("p", { class: "fine" }, s.season.label) : null,
-    h("div", { class: "sec" }, h("label", {}, "Status", sel), h("label", {}, "Notes", notes)),
+    h("div", { class: "sec" }, h("label", {}, "Status", sel), h("label", {}, "Notes", notes),
+      inPipeline(id) ? h("p", { class: "fine" }, "In your pipeline. See the Pipeline tab.") : h("button", { type: "button", class: "sm lime", onclick: () => { setMeta(id, { tracked: true }); drawSheet(); toast("Added to your pipeline."); } }, "Add to pipeline")),
   ];
 }
 
@@ -529,7 +534,7 @@ function unsubscribed(id) {
   if (t && !S.suppress.includes(t)) S.suppress.push(t); if (em && !S.suppress.includes(em.toLowerCase())) S.suppress.push(em.toLowerCase());
   const eff = effectiveMode({ profile: profile(), lead: l });
   S.log.push(unsubscribeRecord({ lead: l, email: em, law: eff.law, honourBy: optOutDeadline().toISOString().slice(0, 10) })); S.meta[id] = { ...(S.meta[id] || {}), status: "Unsubscribed" };
-  save(); rescoreAll(); renderList(); drawSheet(); toast("Done. They'll never be emailed again.");
+  save(); rescoreAll(); renderList(); drawSheet(); toast("Done. They'll never be emailed again."); pipeSync().then(() => { if (S.view === "pipe") renderList(); });
 }
 
 function tabSite(id, l, s, en, m, site) {
@@ -573,6 +578,90 @@ function tabOutreach(id, l, s, en, m) {
   return out;
 }
 
+// ---------- pipeline: a small CRM kept in this browser's IndexedDB (one database per account, never on our servers)
+let pipe = null, pipeAcct = null, pipeChain = Promise.resolve(), pipeN = 0;
+const acctKey = () => store.get("owner", null) || "owner";
+function getPipe() {
+  const a = acctKey();
+  if (pipe && pipeAcct === a) return pipe;
+  try { pipe = createPipeline(idbBackend(a)); pipeAcct = a; } catch { pipe = null; pipeAcct = null; }
+  return pipe;
+}
+// one change at a time, so quick clicks can't overwrite each other; a failure reaches the caller but never blocks the next change
+const pq = (fn) => { const run = pipeChain.then(fn); pipeChain = run.catch(() => {}); return run; };
+const rulesOf = (id) => ({ regionMode: effectiveMode({ profile: profile(), lead: S.leads[id] }).mode, usTouches: Number(profile().usTouches) || 3 });
+const normStatus = (x) => (x === "Called" ? "Emailed" : x === "Meeting" ? "Replied" : x || "New");
+const inPipeline = (id) => { const m = S.meta[id] || {}; return !!m.tracked || normStatus(m.status) !== "New"; };
+// Brings the pipeline in line with the status list: anything tracked or past "New" is in it, at the matching stage.
+async function syncPipeline() {
+  const p = getPipe(); if (!p) return;
+  for (const id of Object.keys(S.leads)) {
+    if (!inPipeline(id)) continue;
+    const l = S.leads[id], m = S.meta[id] || {}, want = normStatus(m.status), rules = rulesOf(id);
+    let rec = await p.get(id);
+    if (!rec) {
+      rec = await p.upsertFound({ id, name: l.name }, rules);
+      if (want === "Emailed") for (let n = 0; n < Math.max(1, Number(m.emailCount) || 1); n++) await p.emailSent(id, { at: Date.parse(m.emailedAt) || Date.now(), ...rules, lead: { id, name: l.name } });
+      rec = await p.get(id);
+    }
+    if (l.name && rec.name !== l.name) await p.upsertFound({ id, name: l.name }, rules);
+    if (statusForStage(rec.stage, rec.outcome) === want) continue;
+    if (want === "Replied") await p.replied(id);
+    else if (want === "Won") await p.close(id, "won");
+    else if (want === "Not interested") await p.close(id, "lost");
+    else if (want === "Unsubscribed") await p.close(id, "unsubscribed");
+    else if (want === "Emailed") { if (rec.outcome === "unsubscribed") continue; if (rec.emails.length) await p.move(id, "Email 1 Sent"); else await p.emailSent(id, { ...rules, lead: { id, name: l.name } }); }
+    else if (want === "New" && rec.outcome !== "unsubscribed") await p.move(id, "Found");
+  }
+}
+async function countPipe() { const p = getPipe(); if (!p) { pipeN = 0; return; } try { pipeN = (await p.all()).length; } catch { pipeN = 0; } $("nPipe").textContent = pipeN || ""; }
+// call after any change to a lead's status or tracking; harmless if the browser can't keep a pipeline
+function pipeSync() { return pq(async () => { await syncPipeline(); await countPipe(); }).catch(() => {}); }
+// a pipeline action also updates the status the rest of the app shows, so the two never disagree
+function statusFromPipe(id, rec) {
+  if (!S.leads[id]) return;
+  const st = statusForStage(rec.stage, rec.outcome);
+  if (normStatus((S.meta[id] || {}).status) !== st) { S.meta[id] = { ...(S.meta[id] || {}), status: st, tracked: true }; save(); rescore(id); }
+}
+async function pipeAct(id, fn, done) {
+  try { const rec = await pq(async () => { const p = getPipe(); if (!p) throw new Error("This browser can't keep a pipeline."); const r = await fn(p); return r && r.id ? r : p.get(id); }); if (rec) statusFromPipe(id, rec); if (done) done(); } catch (e) { toast(String(e.message || e)); }
+  renderList();
+}
+async function renderPipeline() {
+  const box = $("pipeList"), tok = (renderPipeline.t = (renderPipeline.t || 0) + 1), p = getPipe();
+  $("count").textContent = "";
+  if (!p) { box.replaceChildren(h("p", { class: "fine" }, "This browser can't keep a pipeline here (storage is blocked). Your businesses and statuses still work.")); return; }
+  let by;
+  try { await pq(async () => { await syncPipeline(); await p.refresh(); }); by = await p.byStage(); await countPipe(); }
+  catch { box.replaceChildren(h("p", { class: "fine" }, "Couldn't open the pipeline. Reload and try again.")); return; }
+  if (tok !== renderPipeline.t || S.view !== "pipe") return;
+  const total = STAGES.reduce((n, g) => n + by[g].length, 0);
+  const cols = STAGES.map((g) => h("section", { class: "pcol", "aria-label": g },
+    h("h3", {}, g, h("b", {}, by[g].length)),
+    ...(by[g].length ? by[g].map((r) => pipeCard(r, g)) : [h("p", { class: "fine pempty" }, g === "Found" ? "Open a business and press Add to pipeline." : "Nothing here.")])));
+  box.replaceChildren(...(total ? [] : [h("p", { class: "fine" }, "Your pipeline is empty. Emailing a business or changing its status puts it here automatically. Follow-up dates follow your region's rules.")]), h("div", { class: "pgrid" }, ...cols));
+}
+function pipeCard(r, g) {
+  const live = !!S.leads[r.id], due = dueText(r), closed = g === "Won/Closed";
+  const nameEl = live ? h("button", { type: "button", class: "plink", onclick: () => openCard(r.id) }, r.name || "Business") : h("span", { class: "nm" }, r.name || "Business");
+  const mv = h("select", { "aria-label": "Move " + (r.name || "business") + " to" }, h("option", { value: "" }, "Move to…"), ...STAGES.filter((x) => x !== g && x !== "Follow-Up Ready").map((x) => h("option", { value: x }, x)));
+  mv.addEventListener("change", () => { const to = mv.value; if (to) pipeAct(r.id, (p) => p.move(r.id, to)); });
+  const note = h("input", { type: "text", maxlength: "300", placeholder: "Note", "aria-label": "Note for " + (r.name || "business") }); note.value = r.note || "";
+  note.addEventListener("change", () => pipeAct(r.id, (p) => p.setNote(r.id, note.value)));
+  const emailBtn = (label) => h("button", { type: "button", class: "sm lime", disabled: !live || !emailsOf(r.id).length, title: !live ? "This business was removed from your saved list" : !emailsOf(r.id).length ? "No published email" : "", onclick: () => openMail(r.id) }, label);
+  const btn = (label, fn, cls = "") => h("button", { type: "button", class: "sm " + cls, onclick: fn }, label);
+  const acts = g === "Found" ? [emailBtn("Write email")]
+    : g === "Email 1 Sent" ? [btn("They replied", () => pipeAct(r.id, (p) => p.replied(r.id)))]
+    : g === "Follow-Up Ready" ? [emailBtn("Write follow-up"), btn("They replied", () => pipeAct(r.id, (p) => p.replied(r.id)))]
+    : g === "Replied" ? [btn("Won", () => pipeAct(r.id, (p) => p.close(r.id, "won")), "lime"), btn("Not interested", () => pipeAct(r.id, (p) => p.close(r.id, "lost")))]
+    : [];
+  const out = closed ? (r.outcome === "won" ? "Won" : r.outcome === "unsubscribed" ? "Unsubscribed. Never email again" : "Not interested") : "";
+  const sent = r.emails.length ? `${r.emails.length} email${r.emails.length === 1 ? "" : "s"} sent` : "";
+  return h("article", { class: "pcard" + (g === "Follow-Up Ready" ? " due" : "") }, h("div", { class: "pnm" }, nameEl),
+    due || out || sent ? h("div", { class: "pdue" }, [out || due, out ? "" : sent].filter(Boolean).join(" · ")) : null,
+    h("div", { class: "pacts" }, ...acts), note, r.outcome === "unsubscribed" ? null : mv);
+}
+
 // ---------- email composer
 function openMail(id, preferred) {
   const em = emailsOf(id); if (!em.length) return;
@@ -599,11 +688,22 @@ function drawMail() {
   const recheck = () => { c.a = assessFor({ ...ctx, subject: c.r.subject, text: c.r.text }); warnBox.replaceChildren(...warnNodes(c.a)); gated.forEach((b) => { b.disabled = !c.a.allowed; }); };
   const per = h("textarea", { rows: 2, placeholder: "Optional: one personal line, e.g. “Loved the new patio photos.”" }); per.value = c.personal;
   per.addEventListener("input", () => { c.personal = per.value; clearTimeout(drawMail.t); drawMail.t = setTimeout(() => { const f = $("sheetBody").querySelector("iframe"); if (f) { const b = composeOutreach({ lead: l, enrich: en, scored: s, profile: profile(), reportUrl: m.reportUrl || "", personalLine: c.personal, basis: a.basis, to: [c.to], now: new Date(), audit: S.audit[id] || null, notices }); if (cleanSubj(c.subject)) b.subject = cleanSubj(c.subject); c.r = b; f.srcdoc = frame(b.html); recheck(); } }, 250); });
+  // optional: the user's own free AI key (kept in this browser) drafts ONE opening line. Never the subject, address or opt-out.
+  const keys = keyStore(localStorage, acctKey()), aiProv = keys.pick(profile().aiProvider);
+  const aiBtn = aiProv ? h("button", { type: "button", class: "sm", onclick: async () => {
+    aiBtn.disabled = true; aiBtn.textContent = "Writing…";
+    const r = await draftOpener({ provider: aiProv, key: keys.get(aiProv), lead: l, audit: S.audit[id] || null, profile: profile(), hook: (c.r && c.r.proof && c.r.proof.issue && c.r.proof.issue.plainEnglish) || "" }).catch(() => ({ ok: false, error: "Couldn't reach the AI. Check your connection." }));
+    if (S.mail !== c) return; // closed or switched while waiting
+    aiBtn.disabled = false; aiBtn.textContent = "Write with AI";
+    if (!r.ok) { toast(r.error || "The AI couldn't write a line."); return; }
+    per.value = r.line; per.dispatchEvent(new Event("input")); toast("Added. Read it and edit it before you send.");
+  } }, "Write with AI") : null;
+  const aiRow = h("div", { class: "airow" }, aiBtn, h("span", { class: "fine" }, aiProv ? `Uses your ${AI[aiProv].label} key. Only the business's public details are sent. Read the line before you send.` : "Want a first draft of this line? Add a free AI key in Settings."));
   $("sheetBody").replaceChildren(
     h("div", { class: "sh-head" }, h("div", {}), h("div", {}, h("h2", { id: "sheetTitle" }, "Email " + l.name), h("div", { class: "fine" }, "Review, then copy into Gmail")), h("button", { class: "x", type: "button", "aria-label": "Close", onclick: closeSheet }, "✕")),
     h("div", { class: "tp" },
       warnBox,
-      h("label", {}, "To", to), h("label", {}, "Subject", subj), h("label", {}, "Your personal line", per),
+      h("label", {}, "To", to), h("label", {}, "Subject", subj), h("label", {}, "Your personal line", per), aiRow,
       h("iframe", { class: "prev", sandbox: "", title: "Email preview", srcdoc: frame(r.html) }),
       r.proof ? h("div", { class: "warn ok" }, "Proof in this email (from HindSited): " + r.proof.issue.plainEnglish) : null,
       h("p", { class: "fine" }, "Why they're getting it: " + r.reason),
@@ -640,6 +740,7 @@ function markSent() {
   if (!c.a.allowed) return;
   S.log.push(consentRecord({ lead: l, enrich: S.enrich[id], email: c.to, assessment: c.a, subject: c.r.subject, profile: profile() }));
   S.meta[id] = { ...m, status: "Emailed", emailCount: (m.emailCount || 0) + 1, emailedAt: new Date().toISOString() };
+  pq(async () => { const p = getPipe(); if (!p) return; const rec = await p.get(id), want = Number((S.meta[id] || {}).emailCount) || 1; if (!rec || rec.emails.length < want) { const r = await p.emailSent(id, { ...rulesOf(id), lead: { id, name: l.name } }); if (!r.ok && r.blocked) toast("They unsubscribed. Don't email them again."); } await syncPipeline(); await countPipe(); }).then(() => { if (S.view === "pipe") renderList(); }).catch(() => {});
   save(); rescore(id); renderList(); S.mail = null; drawSheet(); toast(`Logged. ${sentToday()} sent today.`);
 }
 
@@ -667,6 +768,7 @@ function openSettings(first) {
   const status = h("div", {}), frameEl = h("iframe", { class: "prev", sandbox: "", title: "Live email preview" });
   const supp = h("textarea", { rows: 4, placeholder: "One per line: an email, a domain, or a website" }); supp.value = S.suppress.join("\n");
   function prev() {
+    if (typeof noteHint === "function") noteHint();
     const pr = profileProblems(p); status.replaceChildren(pr.length ? h("div", { class: "warn" }, h("b", {}, "Still needed: "), pr.map((x) => x.text).join("; ")) : h("div", { class: "warn ok" }, "Profile complete. You can email."));
     clearTimeout(prev.t); prev.t = setTimeout(() => {
       const lead = { id: "sample", name: "Maple Leaf Bakery", catId: "bakery", catLabel: "Bakeries & pastry shops", city: "Guelph", website: "", email: "hello@mapleleafbakery.ca" };
@@ -701,6 +803,29 @@ function openSettings(first) {
     finally { pull.disabled = false; pull.textContent = "Pull my details"; }
   } }, "Pull my details");
   urlIn.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); pull.click(); } });
+  // "tell me when they open it" (HindSited report sent through LazyLeads) + optional AI key. Both explained plainly.
+  const openChk = h("input", { type: "checkbox" }); openChk.checked = p.notifyOpen !== false;
+  const openHint = h("p", { class: "fine", "aria-live": "polite" });
+  function noteHint() { openHint.textContent = !openChk.checked ? "Off. You won't be told when a report you sent is opened." : isEmailAddr(p.email) ? `On. We email ${String(p.email).trim()} once when the business opens the report you sent. Nothing else about them is shared.` : "On, but add your reply-to email above first. That's where the one email goes."; }
+  openChk.addEventListener("change", () => { p.notifyOpen = openChk.checked; noteHint(); });
+  const openBox = h("div", { class: "sh-sec" }, h("h3", {}, "Tell me when they open it"),
+    h("label", { class: "chk" }, openChk, "Email me once when a business opens the website report I sent"), openHint,
+    h("p", { class: "fine" }, "Works only for reports sent through LazyLeads. You hear about the first open only, with no device, location or visit count. If it's off, report links carry nothing that points back to you."));
+  const aiKeys = keyStore(localStorage, acctKey());
+  const aiNote = h("p", { class: "fine", "aria-live": "polite" });
+  const aiRows = AI_IDS.map((pid) => {
+    const P = AI[pid], inp2 = h("input", { type: "password", autocomplete: "off", spellcheck: "false", placeholder: P.keyHint, "aria-label": P.label + " key" });
+    const state = h("span", { class: "fine" }), row = h("div", { class: "airow2" });
+    const draw = () => { const k = aiKeys.get(pid); state.textContent = k ? `Saved: ${maskKey(k)}` : "No key saved"; row.replaceChildren(h("b", {}, P.label), state, ...(k ? [h("button", { type: "button", class: "sm danger", onclick: () => { aiKeys.clear(pid); if (p.aiProvider === pid) p.aiProvider = ""; draw(); drawPref(); } }, "Remove key")] : [inp2, h("button", { type: "button", class: "sm", onclick: () => { if (!validKey(pid, inp2.value)) { aiNote.textContent = `That doesn't look like a ${P.label} key. ${P.keyHint}.`; return; } if (!aiKeys.set(pid, inp2.value)) { aiNote.textContent = "Your browser wouldn't save the key."; return; } inp2.value = ""; aiNote.textContent = ""; draw(); drawPref(); } }, "Save key"), link(P.getKeyUrl, "Get a free key", { class: "fine" })])); };
+    draw(); return row;
+  });
+  const prefSel = h("select", { "aria-label": "Which AI to use" }), prefBox = h("label", {}, "Use");
+  prefSel.addEventListener("change", () => { p.aiProvider = prefSel.value; });
+  function drawPref() { const have = AI_IDS.filter((x) => aiKeys.get(x)); prefSel.replaceChildren(...have.map((x) => h("option", { value: x }, AI[x].label))); prefSel.value = have.includes(p.aiProvider) ? p.aiProvider : (have[0] || ""); if (have.length) p.aiProvider = prefSel.value; prefBox.replaceChildren("Use", prefSel); prefBox.classList.toggle("hidden", have.length < 2); }
+  drawPref(); noteHint();
+  const aiBox = h("div", { class: "sh-sec" }, h("h3", {}, "AI help for your personal line (optional)"),
+    h("p", { class: "fine" }, "Paste your own free Gemini or Groq key. It stays in this browser and requests go straight from your browser to Google or Groq, never through LazyLeads. It drafts one opening line from the business's public details. It never touches your subject, address or opt-out line."),
+    ...aiRows, prefBox, aiNote);
   const magic = h("div", { class: "magic" }, h("h3", {}, "Start with your website"), h("p", { class: "fine" }, "We'll pull your logo, brand colours, contact details and address from it. Check what we found, then adjust anything."), h("div", { class: "magic-row" }, urlIn, pull), found, logoPrev);
   showLogo();
   $("sheetBody").replaceChildren(
@@ -719,10 +844,11 @@ function openSettings(first) {
         area("cases", "Case studies (Name | https://link)", "", 3, (a) => toLines(a, false), (v) => parseLines(v, false)),
         h("div", { class: "sh-sec" }, h("label", { class: "chk", style: "margin:0" }, att, "I'll only email businesses that publish their address, I'll honour opt-outs within 10 business days (CASL and CAN-SPAM), and what I offer is relevant to them."))),
       h("div", {}, h("h3", {}, "Live preview"), status, frameEl, h("p", { class: "fine" }, "Sample business shown. Real emails use what's found on each business's site."))),
+      openBox, aiBox,
       h("div", { class: "sh-sec" }, h("h3", {}, "Do not contact"), h("p", { class: "fine" }, "Anyone here is blocked from every email, now and later."), supp),
       h("div", { class: "actions" }, isOwnerRole() ? h("a", { class: "btn", href: "/admin/" }, "Admin") : null,
         h("button", { type: "button", onclick: () => { S.cred = null; store.del("cred"); closeSheet(); showGate(); } }, "Sign out"),
-        h("button", { type: "button", class: "danger", onclick: () => { if (!confirm("Delete all saved businesses, notes and scans from this browser? Your profile and consent log stay.")) return; S.leads = {}; S.enrich = {}; S.meta = {}; S.ids = []; S.scores = {}; save(); renderList(); $("results").classList.add("hidden"); closeSheet(); } }, "Clear saved leads")),
+        h("button", { type: "button", class: "danger", onclick: () => { if (!confirm("Delete all saved businesses, notes and scans from this browser? Your profile and consent log stay.")) return; S.leads = {}; S.enrich = {}; S.meta = {}; S.ids = []; S.scores = {}; save(); pq(async () => { const p = getPipe(); if (p) await p.clear(); await countPipe(); }).catch(() => {}); renderList(); $("results").classList.add("hidden"); closeSheet(); } }, "Clear saved leads")),
       h("p", { class: "fine" }, `Offer: ${hint.label}. LazyLeads is a tool, not legal advice.`)),
     h("div", { class: "quick" }, h("button", { type: "button", onclick: closeSheet }, "Close"), h("button", { type: "button", class: "lime", id: "saveSet", onclick: () => {
         S.profile = p; store.set("profile", p);

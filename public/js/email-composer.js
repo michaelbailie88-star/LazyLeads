@@ -21,10 +21,11 @@ export function pickTopIssue(topIssues, { allowEmailDns = false } = {}) {
 
 // The proof to put in the email: the hook sentence plus the link to their free HindSited report.
 export function proofFromAudit(audit, opts = {}) {
+  const { partner = true, ...pickOpts } = opts;
   if (!audit || audit.reachable === false) return null;
-  const issue = pickTopIssue(audit.topIssues, opts);
+  const issue = pickTopIssue(audit.topIssues, pickOpts);
   if (!issue) return null;
-  return { hook: issue.emailHook.trim(), link: fullScanLink(audit), rule: issue.rule, issue };
+  return { hook: issue.emailHook.trim(), link: fullScanLink(audit, { partner }), rule: issue.rule, issue };
 }
 
 // ---------------------------------------------------------------- compose links
@@ -81,7 +82,7 @@ export function composeLinks({ to, subject, text }, { budget = LINK_BUDGET } = {
 // The whole thing: an email built around the best finding, plus its compose links.
 // args: everything buildEmail takes, plus audit (the HindSited mini-audit saved for this lead).
 export function composeOutreach({ audit = null, subjectOverride = "", ...args }) {
-  const proof = proofFromAudit(audit);
+  const proof = proofFromAudit(audit, { partner: !(args.profile && args.profile.notifyOpen === false) });
   const email = buildEmail({ ...args, proof });
   const subject = String(subjectOverride || "").replace(/[\r\n]+/g, " ").trim() || email.subject;
   const to = (args.to && args.to[0]) || (email.to && email.to[0]) || "";

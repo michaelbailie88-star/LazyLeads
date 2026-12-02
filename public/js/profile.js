@@ -40,7 +40,8 @@ export const emptyProfile = () => ({
   accent: SWATCHES[0][0], logoUrl: "",
   offerId: "web", subject: "", pitch: "", bullets: "", ctaLabel: "Reply to this email", ctaUrl: "",
   work: [], cases: [], attested: false, attestedAt: null,
-  senderCountry: "", regionMode: "CA_CASL", usTouches: 3, // sender country ("" = read from the address), rules mode, and 3 or 4 emails in U.S. mode
+  senderCountry: "", regionMode: "CA_CASL", usTouches: 3, notifyOpen: true,
+  // senderCountry: "" = read from the address; regionMode and usTouches: rules mode and 3 or 4 emails in U.S. mode; notifyOpen: email me once when a prospect opens the HindSited report I sent
 });
 
 // Seeded from config.js for the owner account.

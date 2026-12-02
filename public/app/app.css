@@ -106,3 +106,26 @@ body{background:linear-gradient(180deg,#FFF8DC 0,var(--paper) 280px)}
 .hs-badge.high{background:#FDE8E6;border-left-color:var(--bad)}.hs-badge.low{background:#EEF2F0;border-left-color:#8A9A92}
 .hs-sev{flex:none;font-size:.72rem;font-weight:800;text-transform:uppercase;letter-spacing:.04em;padding:2px 6px;border-radius:6px;background:rgba(0,0,0,.07);margin-top:1px}
 .actions.col{flex-direction:column;align-items:stretch}
+
+/* Pipeline tab */
+.views button{min-width:0}
+.pipe{margin-top:6px}
+.pgrid{display:grid;gap:12px;grid-template-columns:1fr}
+@media(min-width:760px){.pgrid{grid-template-columns:repeat(2,1fr)}}
+@media(min-width:1180px){.pgrid{grid-template-columns:repeat(5,minmax(0,1fr))}}
+.pcol{background:#fff;border:1px solid var(--line);border-top:6px solid var(--navy);border-radius:var(--r);padding:10px;display:grid;gap:8px;align-content:start;min-width:0}
+.pcol h3{margin:0;font-size:.98rem;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.pcol h3 b{background:var(--navy);color:var(--lime);border-radius:999px;padding:1px 9px;font-size:.85rem}
+.pempty{margin:0}
+.pcard{border:1px solid var(--line);border-left:5px solid var(--navy);border-radius:10px;padding:10px;display:grid;gap:7px;background:var(--card);min-width:0}
+.pcard.due{border-left-color:var(--lime);background:#F6FBE9}
+.pnm{font-weight:800;word-break:break-word}
+.plink{all:unset;cursor:pointer;font-weight:800;color:var(--navy);text-decoration:underline;word-break:break-word;min-height:24px}
+.plink:focus-visible{outline:3px solid var(--lime);outline-offset:2px}
+.pdue{font-size:.86rem;color:var(--muted);font-weight:700}
+.pacts{display:flex;flex-wrap:wrap;gap:6px}
+.pcard input,.pcard select{width:100%;min-height:40px;font-size:.9rem}
+.airow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:-4px 0 8px}
+.airow2{display:grid;gap:6px;margin:8px 0;grid-template-columns:1fr;align-items:start}
+.airow2 input{min-height:44px}
+@media(max-width:480px){.views{gap:4px}.views button{padding-left:6px;padding-right:6px;font-size:.88rem;white-space:nowrap}.views b{margin-left:.2em}}

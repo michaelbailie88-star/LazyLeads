@@ -11,12 +11,17 @@ const HS_LINK = /^https:\/\/(?:www\.)?hindsited\.com\//i;
 
 export const auditFresh = (a, now = Date.now()) => !!(a && a.savedAt && now - a.savedAt < AUDIT_TTL_MS);
 export const waitingForSpeed = (a, now = Date.now()) => !!(a && a.speedPending && a.savedAt && now - a.savedAt < SPEED_GIVE_UP_MS);
-export const fullScanLink = (a) => (a && typeof a.fullScanUrl === "string" && HS_LINK.test(a.fullScanUrl) ? a.fullScanUrl : "");
+// partner:false removes the Hot Lead code (the "lp" part), so a report link made while the alert was on stops alerting once it is switched off.
+export function fullScanLink(a, { partner = true } = {}) {
+  if (!a || typeof a.fullScanUrl !== "string" || !HS_LINK.test(a.fullScanUrl)) return "";
+  if (partner) return a.fullScanUrl;
+  try { const u = new URL(a.fullScanUrl); u.searchParams.delete("lp"); return u.toString(); } catch { return a.fullScanUrl; }
+}
 
 // Calls /api/ll-audit. Returns {ok, audit, quota} or {ok:false, status, error}.
-export async function fetchAudit(url, { headers = {}, fetcher = fetch, now = Date.now() } = {}) {
+export async function fetchAudit(url, { headers = {}, fetcher = fetch, now = Date.now(), notify = "", biz = "" } = {}) {
   let r, j;
-  try { r = await fetcher("/api/ll-audit", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ url }) }); j = await r.json().catch(() => ({})); }
+  try { r = await fetcher("/api/ll-audit", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(notify ? { url, notify, biz } : { url }) }); j = await r.json().catch(() => ({})); }
   catch { return { ok: false, status: 0, error: "Couldn't reach the server. Check your connection." }; }
   if (!r.ok) {
     const error = r.status === 401 || r.status === 403 ? "Your code isn't valid any more." : r.status === 429 ? (j.error || "No scans left this month.") : (j && j.error) || `HindSited check failed (${r.status}).`;
