@@ -303,3 +303,7 @@ body{background:url("/app/forest-bg.jpg") 58% center/cover no-repeat fixed;backg
 /* scans-left pill: calm, not glowing */
 .topbar .pill,.topbar #scansLeft{background:rgba(6,30,14,.72);color:#C9F26B;border:1px solid rgba(172,252,4,.45);box-shadow:none;text-shadow:none;font-weight:800}
 .topbar .pill,.topbar #scansLeft{background:rgba(172,252,4,.30);color:#EAFFB0;border:1px solid rgba(172,252,4,.8)}
+
+/* Views tabs: size to content, wrap instead of overflowing, never overlap */
+.views{flex-wrap:wrap}
+.views button{flex:1 1 auto;min-width:max-content;box-sizing:border-box;white-space:nowrap;overflow:visible}
