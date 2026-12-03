@@ -51,9 +51,12 @@
 
  <section id="results" class="hidden">
   <div class="toolbar">
+   <div class="gl gl-top">
    <div class="views" role="tablist"><button type="button" id="vBiz" role="tab" aria-selected="true">Businesses <b id="nBiz"></b></button><button type="button" id="vScans" role="tab" aria-selected="false">Scans <b id="nScans"></b></button><button type="button" id="vPipe" role="tab" aria-selected="false">Pipeline <b id="nPipe"></b></button></div>
    <div class="scanstat" id="scanStat"></div>
    <div class="count" id="count"></div>
+   </div>
+   <div class="gl gl-mid">
    <div class="tally" id="tally" aria-live="polite"></div>
    <details class="filters" id="fDetails"><summary>Filter</summary>
     <div class="row three">
@@ -63,11 +66,14 @@
      <div><label class="chk"><input type="checkbox" id="fEmail">Has a published email</label><label class="chk"><input type="checkbox" id="fHide" checked>Hide chains &amp; skips</label></div>
     </div></details>
    <div class="tools"><button class="sm" id="btnEnrichAll" type="button">Scan sites</button><button class="sm hidden" id="btnStop" type="button">Stop</button><button class="sm" id="btnCsv" type="button">Export CSV</button><button class="sm" id="btnLog" type="button">Consent log</button></div>
+   </div>
   </div>
+  <div class="gl gl-list">
   <div class="progress hidden" id="progress"><i></i></div>
   <div id="list" class="list"></div>
   <div id="scanList" class="scanlist hidden"></div>
   <div id="pipeList" class="pipe hidden"></div>
+  </div>
  </section>
 </main>
 

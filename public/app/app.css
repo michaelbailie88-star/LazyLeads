@@ -134,3 +134,172 @@ body{background:linear-gradient(180deg,#FFF8DC 0,var(--paper) 280px)}
 .pasterow{display:flex;gap:6px;margin-top:6px}.pasterow input{flex:1;min-width:0}.fine.bad{color:#b3261e;font-weight:700}
 .dmrow{margin:8px 0}.dmrow .actions{margin-top:6px}
 .dmtext{font-weight:500}
+
+/* ================= Polish pass: one spacing scale (4/8/12/16/24), one button scale, no wrapping or clipping ================= */
+:root{--sp1:4px;--sp2:8px;--sp3:12px;--sp4:16px;--sp5:24px}
+/* Button scale (app only): compact, single-line labels, even padding */
+main button,main .btn,.sheet button,.sheet .btn,.topbar button{min-height:40px;padding:.45em 1em;font-size:.94rem;line-height:1.2;letter-spacing:.005em;white-space:nowrap;gap:.45em;border-width:1.5px;box-shadow:none}
+main button.sm,main .btn.sm,.sheet button.sm,.sheet .btn.sm{min-height:34px;padding:.3em .8em;font-size:.88rem}
+main button.lime,.sheet button.lime,.sheet .btn.lime{box-shadow:0 2px 0 #7CB000}
+.search button.primary{font-size:1rem;min-height:46px;box-shadow:0 2px 0 #7CB000}
+.topbar button{min-height:36px;padding:.3em .9em}
+/* Page rhythm: breathing room under the sticky bar */
+main{padding-top:var(--sp5);padding-bottom:96px}
+.search{padding:var(--sp5) var(--sp4) var(--sp4);margin-bottom:var(--sp5)}
+.search .goes{margin-bottom:var(--sp3)}
+.toolbar{gap:var(--sp3);margin-bottom:var(--sp3)}
+.tools{gap:var(--sp2)}.toolbar .tools button{min-height:36px;padding:.3em .9em;font-size:.88rem}
+.views{gap:var(--sp2)}.views button{min-height:40px;font-size:.92rem;padding:.4em .6em}
+.tchip,.chip{min-height:34px;font-size:.86rem;padding:.25em .8em;white-space:nowrap}
+.list{gap:var(--sp3)}
+.lead{padding:var(--sp3) var(--sp4)}
+.lead .sb{margin-top:2px;overflow-wrap:anywhere}
+/* Sheet: header, tabs, action bar */
+.sh-head{padding:var(--sp3) var(--sp4);gap:var(--sp3);align-items:start}
+.sh-head>div:nth-child(2){min-width:0}
+.sh-head h2{font-size:1.1rem;line-height:1.25;overflow-wrap:anywhere}
+.sh-head .fine{line-height:1.35;overflow-wrap:anywhere}
+.ring{width:48px;height:48px;font-size:1rem;box-shadow:0 0 0 3px rgba(255,255,255,.22)}
+.sh-head button.x{min-height:36px;width:36px;min-width:36px;padding:0;border-radius:50%;font-size:1rem;outline-offset:2px}
+.tabs{gap:0;padding:var(--sp2) var(--sp3) 0;top:auto;position:static;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--line)}
+.tabs::-webkit-scrollbar{display:none}
+.tabs button{flex:1 1 0;min-width:max-content;min-height:40px;padding:.4em .9em;font-size:.92rem;border-radius:8px 8px 0 0}
+.tp{padding:var(--sp4) var(--sp4) 96px}
+.quick{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--sp2);padding:var(--sp3) var(--sp3) calc(var(--sp3) + env(safe-area-inset-bottom))}
+.quick>*{flex:none;min-width:0;width:100%}
+.quick button,.quick .btn{min-height:42px}
+.actions{gap:var(--sp2);margin:var(--sp3) 0}
+.sh-sec{padding:var(--sp3) var(--sp4);margin:var(--sp3) 0}
+.reason{padding:var(--sp2) 0}
+main button.lead,.plink,.pcard button{white-space:normal}
+.lead{min-width:0;text-align:left;font-weight:400}
+.tabs button{padding:.4em .7em}
+main.wrap{padding-top:var(--sp5);padding-bottom:96px}
+.sh-head button.x:focus{outline:none}.sh-head button.x:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
+.tabs button:focus:not(:focus-visible){outline:none}
+.filters summary{padding:var(--sp1) 0;font-size:.94rem}
+.tabs button{border-width:0 0 3px;border-color:transparent;background:transparent}.tabs button[aria-selected=true]{border-color:var(--navy)}
+@media(max-width:400px){.views button{font-size:.84rem;padding:.4em .3em}.tabs button{padding:.4em .55em;font-size:.88rem}}
+/* "Why" rows: faded yellow highlight, bold black text (reason and points) */
+.reason{background:#FFF3B8;color:#000;font-weight:700;border:0;border-radius:8px;padding:var(--sp2) var(--sp3);margin:var(--sp1) 0}
+.reason span,.reason b{color:#000;font-weight:700}
+/* Why + score rows: professional serif face, same faded-yellow / bold-black treatment */
+.reason,.part{font-family:Georgia,"Iowan Old Style","Palatino Linotype",Palatino,"Times New Roman",serif;font-weight:700;color:#000;letter-spacing:0}
+.reason{font-size:.96rem;line-height:1.4}
+.part{background:#FFF3B8;border-radius:8px;padding:var(--sp2) var(--sp3);margin:var(--sp1) 0;font-size:.92rem}
+.part span,.part b{color:#000;font-weight:700}.part .b{background:#fff}
+.search p:empty{min-height:0;margin:0}
+.search .row{gap:var(--sp4);margin-bottom:var(--sp4)}.search .row>span:empty{display:none}.search .row label{margin:0}
+@media(min-width:640px){.search .row>span:empty{display:block}}
+.search .goes{margin:0;align-self:end}
+
+/* Business info rows: light-blue highlight, bold black */
+dl.kv{gap:var(--sp2)}
+dl.kv .kvr{display:grid;grid-template-columns:90px 1fr;gap:var(--sp3);background:#D9ECFA;border-radius:8px;padding:var(--sp2) var(--sp3);color:#000}
+dl.kv dt,dl.kv dd{color:#000;font-weight:700}
+dl.kv dd a,dl.kv dd .tag{color:#000}
+
+/* Beige frosted-glass sections for everything under "Save this search" */
+#results{position:relative;isolation:isolate}
+#results::before{content:"";position:absolute;inset:-8px -12px;z-index:-1;border-radius:28px;pointer-events:none;
+ background:radial-gradient(240px 200px at 12% 6%,rgba(172,252,4,.30),transparent 70%),radial-gradient(300px 260px at 92% 30%,rgba(96,160,90,.28),transparent 70%),radial-gradient(280px 240px at 20% 75%,rgba(230,190,110,.35),transparent 70%),radial-gradient(260px 220px at 85% 95%,rgba(172,252,4,.22),transparent 70%)}
+.gl{background:rgba(245,230,196,.55);-webkit-backdrop-filter:blur(14px) saturate(1.25);backdrop-filter:blur(14px) saturate(1.25);border:1px solid rgba(255,255,255,.7);border-radius:var(--r);box-shadow:0 8px 24px rgba(14,26,12,.10),inset 0 1px 0 rgba(255,255,255,.6);padding:var(--sp4);min-width:0}
+.toolbar{gap:var(--sp3);margin-bottom:var(--sp3)}
+.gl-top{display:grid;gap:var(--sp3)}
+.gl-mid{display:grid;gap:var(--sp3)}
+.gl-list{padding:var(--sp3)}
+.gl .progress{margin-bottom:var(--sp3)}
+dl.kv{grid-template-columns:1fr;gap:var(--sp2)}
+dl.kv .kvr{min-width:0}
+
+/* ===== Same treatment on every other tab: beige frosted glass sections, light-blue info rows, bold black text ===== */
+.gl,.sh-sec,.pcol,.scan,.tp .sec,.prof-grid>*,.magic.glass{background:rgba(245,230,196,.55);-webkit-backdrop-filter:blur(14px) saturate(1.25);backdrop-filter:blur(14px) saturate(1.25);border:1px solid rgba(255,255,255,.7);border-left-width:1px;border-top:1px solid rgba(255,255,255,.7);box-shadow:0 8px 24px rgba(14,26,12,.10),inset 0 1px 0 rgba(255,255,255,.6)}
+.sh-sec,.tp .sec{border-radius:var(--r);padding:var(--sp4);margin:var(--sp3) 0}
+.pcol{border-top:1px solid rgba(255,255,255,.7)}
+.scan{border-left:1px solid rgba(255,255,255,.7)}
+.sh-sec,.tp .sec,.pcol,.scan,.stat-line,.pcard{color:#000}
+.sh-sec h3,.tp .sec h3,.pcol h3,.scan .nm{color:#000;font-weight:800}
+.sh-sec p,.sh-sec label,.sh-sec .fine,.tp .sec .fine,.pcol .fine,.scan .fine,.scan .sb,.pcard .fine{color:#000;font-weight:600}
+/* info rows */
+.stat-line,.pcard,.pcard.due{background:#D9ECFA;border:0;border-radius:8px;font-weight:700;color:#000}
+.pcard{border-left:0;padding:var(--sp3)}
+.pcard.due{box-shadow:inset 4px 0 0 var(--lime2)}
+.pnm,.pdue,.plink,.pcard b{color:#000;font-weight:800}
+.stat-line.err{background:#FDE8E6}
+.scan-h .nm,.scan-h .sb{color:#000}
+.hs-badge{font-weight:700;color:#000}
+.find{font-weight:700;color:#000}
+.script,.script p{color:#000;font-weight:600}
+.prof-grid>*{padding:var(--sp4);border-radius:var(--r);min-width:0}.prof-grid{gap:var(--sp3)}
+.warn,.warn b{color:#000;font-weight:700}
+
+/* ===== Theme v2 (beige page kept): rich amber frosted glass, rich green info rows, bold white type ===== */
+:root{--sun1:255,240,0;--sun2:240,255,36;--amber:176,104,38;--emerald:#A87B05;--emerald2:#8A6204}
+.panel input,.panel select,.panel textarea,.pcard input,.pcard select{color:var(--ink);font-weight:700}
+.gl a:not(.btn),.sh-sec a:not(.btn),.tp .sec a:not(.btn){color:#fff}
+.tp .sec,.tp .sec p,.tp .sec label,.tp .sec dt,.tp .sec dd,.tp .sec .script,.tp .sec .script p,.gl .fine,.sh-sec .fine,.tp .sec .fine{color:#fff;font-weight:700}
+/* rich amber glass sections */
+.gl,.sh-sec,.pcol,.scan,.tp .sec,.prof-grid>*{background:linear-gradient(115deg,rgba(255,255,255,0) 0%,rgba(255,255,255,.55) 14%,rgba(160,150,0,.18) 26%,rgba(255,255,255,0) 38%,rgba(255,255,255,.5) 52%,rgba(150,140,0,.14) 64%,rgba(255,255,255,.35) 78%,rgba(255,255,255,0) 90%),linear-gradient(135deg,rgba(255,236,0,.98) 0%,rgba(236,226,0,.84) 30%,rgba(238,240,50,.55) 62%,rgba(246,250,140,.22) 100%);border:1px solid rgba(255,214,150,.55);-webkit-backdrop-filter:blur(14px) saturate(1.3);backdrop-filter:blur(14px) saturate(1.3);box-shadow:0 10px 28px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,230,190,.55);color:#fff}
+.sh-sec,.tp .sec,.pcol,.scan,.stat-line,.pcard,.gl,.gl .count,.gl .scanstat,.gl .tdet,.gl summary{color:#fff}
+.sh-sec h3,.tp .sec h3,.pcol h3,.scan .nm,.pnm,.pdue,.plink,.pcard b,.gl .count,.gl .scanstat,.gl summary{color:#fff;font-weight:800}
+.sh-sec p,.sh-sec label,.sh-sec .fine,.tp .sec .fine,.pcol .fine,.scan .fine,.scan .sb,.pcard .fine,.gl .fine,.gl label{color:#fff;font-weight:700}
+.scan-h .nm,.scan-h .sb{color:#fff}
+.count:before{box-shadow:16px 0 0 var(--t-warm),32px 0 0 var(--t-cool)}
+/* highlighted info: rich green, bold white */
+dl.kv .kvr,.stat-line,.pcard,.pcard.due{background:var(--emerald);color:#fff;border:0;box-shadow:inset 0 1px 0 rgba(255,255,255,.18)}
+dl.kv dt,dl.kv dd,dl.kv dd a,dl.kv dd .tag{color:#fff;font-weight:700}
+dl.kv dd .tag{background:rgba(0,0,0,.28)}
+.reason,.part{background:var(--emerald2);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.14)}
+.reason span,.reason b,.part span,.part b{color:#fff;font-weight:700}
+.part .b{background:rgba(255,255,255,.28)}.part .b i{background:linear-gradient(90deg,var(--lime2),var(--lime))}
+.pcard.due{box-shadow:inset 4px 0 0 var(--lime)}
+.stat-line.err{background:#8E1F1A}
+/* notices stay meaningful but go dark so white text reads */
+.warn,.warn b{color:#fff;font-weight:700}.warn{background:#7A5410;border-left-color:#E0B040}.warn.block{background:#8E1F1A;border-left-color:#FF8F85}.warn.ok{background:#0F6B3C;border-left-color:var(--lime)}
+.find,.hs-badge{color:#fff;font-weight:700}.find.bad,.hs-badge.high{background:#8E1F1A}.find.good{background:#0F6B3C}.hs-badge{background:#7A5410}.hs-badge.low{background:#3F4F46}.hs-sev{background:rgba(255,255,255,.2)}
+.flag{background:#8E1F1A;color:#fff}
+.tp .sec h3{color:#fff}
+.upgrade .plan,.plan{color:var(--ink)}
+.tchip,.gl .chip,.sheet .chip{color:var(--navy)}.tchip b{color:var(--navy)}.tchip.on,.tchip.on b{color:#fff}
+.lead,.lead .nm,.lead .why{color:var(--ink)}.lead .sb{color:var(--muted)}
+
+.gl,.sh-sec,.pcol,.scan,.tp .sec,.prof-grid>*{border-color:rgba(255,236,170,.8);text-shadow:0 1px 2px rgba(60,28,0,.55)}
+.gl .tchip,.gl .chip,.gl button,.gl input,.gl select,.sh-sec button,.sh-sec input,.sh-sec select,.sh-sec textarea,.tp .sec button,.tp .sec input,.tp .sec select,.tp .sec textarea,.prof-grid>* input,.prof-grid>* select,.dl.kv .kvr,dl.kv .kvr,.stat-line,.pcard,.reason,.part,.warn,.find,.flag,.hs-badge,.lead{text-shadow:none}
+
+/* electric-yellow glass: white text can't be read on it, so text directly on the glass goes dark, bold */
+.gl,.sh-sec,.pcol,.scan,.tp .sec,.prof-grid>*{border-color:rgba(255,255,160,.95);text-shadow:none;color:#101a12}
+.gl .count,.gl .scanstat,.gl .tdet,.gl summary,.gl .fine,.gl label,.sh-sec h3,.tp .sec h3,.pcol h3,.scan .nm,.scan .sb,.scan-h .nm,.scan-h .sb,.pnm,.pdue,.sh-sec p,.sh-sec label,.sh-sec .fine,.tp .sec p,.tp .sec label,.tp .sec .fine,.pcol .fine,.scan .fine,.tp .sec dt,.tp .sec dd,.tp .sec .script,.tp .sec .script p,.prof-grid>* label,.prof-grid>* h3,.prof-grid>* p{color:#101a12;font-weight:800;text-shadow:none}
+.gl a:not(.btn),.sh-sec a:not(.btn),.tp .sec a:not(.btn){color:#0A3D22}
+.gl .tally,.gl .tally *{color:#101a12}
+/* faded light metallic green info rows: light surface, so text goes dark bold */
+dl.kv .kvr,.stat-line,.pcard,.pcard.due,.reason,.part{background:linear-gradient(115deg,#9DBF98 0%,#C4DCC0 22%,#A9C8A4 45%,#D6E8D2 62%,#A2C29D 82%,#B6D2B1 100%);color:#0E2A18;border:1px solid rgba(255,255,255,.55);box-shadow:inset 0 1px 0 rgba(255,255,255,.75),inset 0 -1px 0 rgba(40,80,50,.25),0 1px 2px rgba(20,50,30,.25)}
+dl.kv dt,dl.kv dd,dl.kv dd a,.stat-line,.stat-line *,.pcard,.pcard b,.pcard .fine,.pnm,.pdue,.plink,.reason,.reason span,.reason b,.part,.part span,.part b{color:#0E2A18;font-weight:800;text-shadow:none}
+dl.kv dd a,.plink{color:#0A3D22}
+dl.kv dd .tag{background:rgba(14,42,24,.16);color:#0E2A18}
+.part .b{background:rgba(14,42,24,.2)}.part .b i{background:linear-gradient(90deg,#1E7B45,#2FA866)}
+.pcard.due{box-shadow:inset 4px 0 0 #1E7B45,inset 0 1px 0 rgba(255,255,255,.75)}
+.stat-line.err{background:#8E1F1A;border:0}.stat-line.err,.stat-line.err *{color:#fff}
+
+.gl,.sh-sec,.pcol,.scan,.tp .sec,.prof-grid>*{box-shadow:0 10px 28px rgba(0,0,0,.3),inset 0 1px 0 rgba(255,255,255,.9),inset 0 -1px 0 rgba(120,110,0,.35)}
+/* electric metallic green: deep at one corner, fading across to electric green at the other, with a brushed-metal sheen */
+:root{--eg:linear-gradient(115deg,rgba(255,255,255,0) 0%,rgba(255,255,255,.16) 12%,rgba(0,0,0,.14) 24%,rgba(255,255,255,0) 36%,rgba(255,255,255,.20) 50%,rgba(0,0,0,.10) 62%,rgba(255,255,255,.14) 76%,rgba(255,255,255,0) 90%),linear-gradient(135deg,#03140A 0%,#07301A 28%,#0A5A2E 58%,#0E9A48 82%,#19C95C 100%)}
+.topbar,.search,.sh-head,.magic,.upgrade,.nudge,.search .nudge{background:var(--eg),#07301A;box-shadow:inset 0 1px 0 rgba(190,255,200,.45),inset 0 -1px 0 rgba(0,0,0,.45),0 0 0 1px rgba(60,255,120,.35),0 10px 30px rgba(20,200,90,.28)}
+.search{box-shadow:inset 0 1px 0 rgba(190,255,200,.45),inset 0 -1px 0 rgba(0,0,0,.45),0 0 0 1px rgba(60,255,120,.4),0 12px 34px rgba(20,200,90,.3)}
+.toolbar .tools button,.toolbar .tools button:hover,button.primary:not(.lime),.btn.primary:not(.lime),.ic.st{background:var(--eg),#07301A;color:#fff;border-color:rgba(60,255,120,.55);box-shadow:inset 0 1px 0 rgba(190,255,200,.45),0 0 10px rgba(40,230,100,.35)}
+.search .nudge{border:1px solid rgba(60,255,120,.4)}
+.search button.primary{background:var(--lime);color:var(--navy);border-color:var(--lime);box-shadow:0 2px 0 #7CB000,0 0 14px rgba(172,252,4,.5)}
+.search .fine,.search .msg,.search p,.search .explain+*{color:#F2FFF0;text-shadow:0 1px 2px rgba(0,20,8,.6)}.search .explain{color:var(--lime);text-shadow:0 1px 2px rgba(0,20,8,.6)}
+/* electric-green storm jungle artwork as the page background */
+body{background:url("/app/forest-bg.jpg") 58% center/cover no-repeat fixed;background-color:#06140C}
+/* white text, a lot brighter: pure white, heavier, with a soft glow on the dark/green surfaces */
+.topbar,.topbar *,.search,.search label,.search .msg,.search .fine,.search p,.sh-head,.sh-head *,.magic,.magic *,.upgrade,.upgrade *,.nudge,.nudge *,.toolbar .tools button,button.primary:not(.lime),.btn.primary:not(.lime),.ic.st,.tchip.on,.views button[aria-selected=true]{color:#fff;font-weight:800;text-shadow:0 0 6px rgba(255,255,255,.85),0 0 14px rgba(190,255,200,.6),0 1px 2px rgba(0,20,8,.7)}
+.search .explain,.topbar .brand b,.topbar b,.sh-head .sb{text-shadow:0 0 8px rgba(172,252,4,.8),0 1px 2px rgba(0,20,8,.7)}
+.sh-head .sb,.sh-head small,.sh-head p{color:#fff}
+.search button.primary,.quick .lime,.btn.lime,button.lime,.topbar .pill,.topbar [class*=badge]{text-shadow:none}
+.search button.primary{color:var(--navy)}
+.search input,.search select,.search button:not(.primary){text-shadow:none}
+.search .chip,.search .chip *,.search .saverow button,.search .saved,.search .saved *{text-shadow:none}
+.ic.st{background:var(--fur);color:var(--navy);border-color:transparent;box-shadow:none;text-shadow:none;font-weight:800}
+/* scans-left pill: calm, not glowing */
+.topbar .pill,.topbar #scansLeft{background:rgba(6,30,14,.72);color:#C9F26B;border:1px solid rgba(172,252,4,.45);box-shadow:none;text-shadow:none;font-weight:800}
+.topbar .pill,.topbar #scansLeft{background:rgba(172,252,4,.30);color:#EAFFB0;border:1px solid rgba(172,252,4,.8)}

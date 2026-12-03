@@ -70,7 +70,7 @@ function rescore(id) {
 const rescoreAll = () => { for (const id of Object.keys(S.leads)) rescore(id); };
 
 // A town read from the business's own map entry is exact; one worked out from the nearest town is shown as "near".
-const cityOf = (l) => (l.city ? (l.cityNear ? "near " : "") + l.city : "");
+const cityOf = (l) => (l.city ? (l.cityNear ? "near " : "") + l.city : l.area ? "in the " + l.area + " search" : "");
 // ---------- access
 const headers = () => ({ "content-type": "application/json", ...(S.cred ? (S.cred.kind === "key" ? { "x-ll-key": S.cred.value } : { "x-ll-code": S.cred.value }) : {}) });
 const quotaLeft = () => (isOwnerRole() ? Infinity : S.session && S.session.quota ? Math.max(0, S.session.quota.limit - S.session.quota.used) : 0);
@@ -410,8 +410,9 @@ function renderList() {
           m.status && m.status !== "New" ? h("span", { class: "ic st" }, m.status) : null,
           m.social && m.social.facebook ? h("span", { class: "ic st" }, "Facebook sent") : null, m.social && m.social.instagram ? h("span", { class: "ic st" }, "Instagram sent") : null))));
   }
-  if (!ids.length) box.append(h("p", { class: "fine" }, "Nothing matches these filters."));
+  if (!ids.length) box.append(S.ids.length ? h("div", { class: "nudge" }, h("div", {}, `All ${S.ids.length} results are hidden by your filters.`), h("div", { class: "chips" }, h("button", { type: "button", class: "chip primary", onclick: resetFilters }, "Show all results"))) : h("p", { class: "fine" }, "Nothing matches these filters."));
 }
+function resetFilters() { $("fTier").value = ""; $("fStatus").value = ""; $("fPresence").value = ""; $("fEmail").checked = false; $("fHide").checked = false; renderList(); }
 
 // ---------- scanning
 async function enrichLead(id, force) {
@@ -485,7 +486,7 @@ async function openCard(id) {
   const l = S.leads[id];
   if (l.website && !S.enrich[id] && quotaLeft() > 0) { try { await enrichLead(id); } catch { /* shown in the Site check tab */ } if (S.open === id) drawSheet(); renderList(); }
 }
-function kv(rows) { const dl = h("dl", { class: "kv" }); rows.filter(Boolean).forEach(([k, v]) => dl.append(h("dt", {}, k), h("dd", {}, v))); return dl; }
+function kv(rows) { const dl = h("dl", { class: "kv" }); rows.filter(Boolean).forEach(([k, v]) => dl.append(h("div", { class: "kvr" }, h("dt", {}, k), h("dd", {}, v)))); return dl; }
 const tag = (t, cls) => h("span", { class: "tag" + (cls ? " " + cls : "") }, t);
 
 function drawSheet() {
@@ -497,7 +498,7 @@ function drawSheet() {
   const em = emailsOf(id), pan = $("sheet").querySelector(".panel"), keep = pan.scrollTop;
   $("sheetBody").replaceChildren(
     h("div", { class: "sh-head" }, h("div", { class: "ring " + s.tier, "aria-label": `Score ${s.total}` }, s.total),
-      h("div", {}, h("h2", { id: "sheetTitle" }, l.name), h("div", { class: "fine" }, [l.catLabel, addr || "address not listed"].filter(Boolean).join(" · "))),
+      h("div", {}, h("h2", { id: "sheetTitle" }, l.name), h("div", { class: "fine" }, [l.catLabel, addr || (l.lat != null ? "Map pin only, no street listed" : "address not listed")].filter(Boolean).join(" · "))),
       h("button", { class: "x", type: "button", "aria-label": "Close", onclick: closeSheet }, "✕")),
     h("div", { class: "tabs", role: "tablist" }, tabs.map(([k, t]) => h("button", { type: "button", role: "tab", "aria-selected": String(S.tab === k), onclick: () => { S.tab = k; drawSheet(); } }, t))),
     h("div", { class: "tp", role: "tabpanel" }, body),

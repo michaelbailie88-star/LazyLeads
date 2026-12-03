@@ -161,6 +161,8 @@ export function parseElements(elements, { cats = [], place, towns = [], cityFall
       source: "OpenStreetMap",
     };
     if (!lead.city && lat != null && towns.length) { const nt = nearestTown(lat, lon, towns); if (nt) { lead.city = nt.name; lead.cityNear = true; } }
+    // Never location-less, never wrongly labelled: the town stays blank when unknown, but the lead always records the searched area.
+    lead.area = (place && (place.city || place.label)) || "";
     const keyA = normName(name) + "|" + lead.phone.replace(/\D/g, "");
     const keyB = normName(name) + "|" + (lat != null ? lat.toFixed(3) + "," + lon.toFixed(3) : el.id);
     const k = lead.phone ? keyA : keyB;
