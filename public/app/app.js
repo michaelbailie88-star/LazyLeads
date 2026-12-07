@@ -163,6 +163,8 @@ async function recordSearch(found, fp) {
 }
 // Same place + same typed/picked query = the same search, however wide the radius.
 const searchFp = (place, plan, wide, province) => `${wide ? "w" + (place.country === "us" ? "us" : "") + province : place.osmType + place.osmId}|${[...plan.cats].sort().join(",")}|${[...plan.terms].map((t) => t.toLowerCase()).sort().join(",")}|${plan.broad ? "b" : ""}`;
+// The search the weekly email would repeat: kept in memory only, sent to the server when the person turns the email on.
+function rememberSearch(place, plan, wide, sc, province) { S.lastSearch = { place, plan: { cats: [...plan.cats], terms: [...plan.terms], broad: !!plan.broad, label: plan.label }, wide: !!wide, sc, fp: searchFp(place, plan, wide, province) }; }
 async function checkSession(cred) {
   const r = await fetch("/api/ll-session", { method: "POST", headers: { "content-type": "application/json", ...(cred.kind === "key" ? { "x-ll-key": cred.value } : { "x-ll-code": cred.value }) }, body: "{}" });
   const j = await r.json().catch(() => ({}));
@@ -301,7 +303,7 @@ async function runSearch(placeIdx = 0) {
     say("Finding the place…");
     if (wide) S.places = [await widePlace(province, country)];
     else if (placeIdx === 0 || !S.places.length) S.places = await geocode(where, "", fetch, country);
-    const place = S.places[placeIdx];
+    const place = S.places[placeIdx]; rememberSearch(place, plan, wide, sc, province);
     if (!wide && place.province && [...$("province").options].some((o) => o.value === place.province)) $("province").value = place.province; // associated, not a filter
     // Last good result for this exact search: shown at once, so a slow or down map server never leaves a blank page
     const ck = searchFp(S.places[0] || place, plan, wide, province) + "|" + sc, cacheAll = store.get("sc", {}) || {};
@@ -360,7 +362,7 @@ async function runServerSearch({ placeIdx, country, where, province, wide, sc, p
     say("Finding the place…");
     if (wide) S.places = [await widePlace(province, country)];
     else if (placeIdx === 0 || !S.places.length) S.places = await geocode(where, "", fetch, country);
-    const place = S.places[placeIdx];
+    const place = S.places[placeIdx]; rememberSearch(place, plan, wide, sc, province);
     if (!wide && place.province && [...$("province").options].some((o) => o.value === place.province)) $("province").value = place.province;
     const fp = searchFp(S.places[0] || place, plan, wide, province);
     await fetch("/.netlify/functions/ll-search-run-background", { method: "POST", headers: headers(), body: JSON.stringify({ place, plan: { cats: [...plan.cats], terms: [...plan.terms], broad: !!plan.broad, label: plan.label }, wide, sc, fp }) }).catch(() => {});
@@ -1151,6 +1153,50 @@ function openSettings(first) {
   const openBox = h("div", { class: "sh-sec" }, h("h3", {}, "Tell me when they open it"),
     h("label", { class: "chk" }, openChk, "Email me once when a business opens the website report I sent"), openHint,
     h("p", { class: "fine" }, "Works only for reports sent through LazyLeads. You hear about the first open only, with no device, location or visit count. If it's off, report links carry nothing that points back to you."));
+  // weekly fresh-leads email (Starter, Pro and owner). Double opt-in: the address gets a confirmation link before anything is sent.
+  const wkBox = h("div", { class: "sh-sec" }, h("h3", {}, "Weekly email: new leads"), h("p", { class: "fine" }, "Loading…"));
+  (async () => {
+    const call = async (body) => { const r = await fetch("/api/ll-digest", { method: "POST", headers: headers(), body: JSON.stringify(body) }).catch(() => null); const j = r ? await r.json().catch(() => ({})) : {}; return { ok: !!(r && r.ok), j }; };
+    const draw = async (note) => {
+      const { ok, j } = await call({ action: "get" });
+      if (!ok) { wkBox.replaceChildren(h("h3", {}, "Weekly email: new leads"), h("p", { class: "fine" }, "Couldn't load this right now.")); return; }
+      if (!j.eligible) { wkBox.replaceChildren(h("h3", {}, "Weekly email: new leads"), h("p", { class: "fine" }, "Every Monday we email you the best businesses from your search that you haven't been shown before. It comes with Starter and Pro.")); return; }
+      const mail = h("input", { type: "email", autocomplete: "email", placeholder: "you@example.com", "aria-label": "Email for the weekly email" }); mail.value = j.email || (isEmailAddr(p.email) ? p.email.trim() : "");
+      const msg = h("p", { class: "fine", "aria-live": "polite" }, note || "");
+      const mine = S.lastSearch ? S.lastSearch.plan.label + " near " + String(S.lastSearch.place.label || "").split(",")[0] : "";
+      const on = j.enabled;
+      const state = on ? (j.confirmed ? `On. Mondays to ${j.email}, from "${j.label}" near ${String(j.place).split(",")[0]}. Only businesses you haven't been shown before.` : `Waiting for you to confirm. We emailed ${j.email}; tap the link in it to start.`) : "Off. Every Monday we email the best businesses from your search that you haven't been shown before. Nothing is sent to them.";
+      const go = h("button", { type: "button", class: "sm primary", onclick: async () => {
+        go.disabled = true; const r = await call({ action: "enable", email: mail.value.trim(), request: S.lastSearch || undefined }); go.disabled = false;
+        if (!r.ok) { msg.textContent = r.j.error || "Couldn't turn it on."; return; }
+        draw(r.j.confirmed ? "Saved." : "Check your inbox and tap the confirmation link."); } }, on ? "Update" : "Email me new leads every Monday");
+      const stop = on ? h("button", { type: "button", class: "sm", onclick: async () => { await call({ action: "disable" }); draw("Stopped."); } }, "Stop") : null;
+      wkBox.replaceChildren(h("h3", {}, "Weekly email: new leads"), h("p", { class: "fine" }, state), h("label", {}, "Send it to", mail),
+        h("p", { class: "fine" }, mine ? `Uses your latest search: ${mine}.` : on ? "Uses the search you saved when you turned it on. Run a new search and press Update to change it." : "Run a search first, then come back and turn this on for it."),
+        h("div", { class: "actions" }, go, stop), msg);
+    };
+    draw();
+  })();
+  // team seats (Pro): up to 3 teammates, each with their own code, all drawing on this account's scans
+  const tmBox = h("div", { class: "sh-sec hidden" });
+  (async () => {
+    const call = async (body) => { const r = await fetch("/api/ll-team", { method: "POST", headers: headers(), body: JSON.stringify(body) }).catch(() => null); const j = r ? await r.json().catch(() => ({})) : {}; return { ok: !!(r && r.ok), j }; };
+    const draw = async (note) => {
+      const { ok, j } = await call({ action: "list" });
+      if (!ok || (!j.eligible && !j.seat)) { tmBox.classList.add("hidden"); return; }
+      tmBox.classList.remove("hidden");
+      if (j.seat) { tmBox.replaceChildren(h("h3", {}, "Team"), h("p", { class: "fine" }, "You're on a team seat. Your searches and scans share the account owner's Pro plan.")); return; }
+      const msg = h("p", { class: "fine", "aria-live": "polite" }, note || "");
+      const rows = j.seats.map((x) => h("div", { class: "airow2" }, h("b", {}, x.label || "Teammate"), h("span", { class: "fine" }, x.code), 
+        h("button", { type: "button", class: "sm", onclick: async () => { const link = location.origin + "/app/?code=" + encodeURIComponent(x.code); try { await navigator.clipboard.writeText(link); msg.textContent = "Link copied. Send it to " + (x.label || "them") + "."; } catch { msg.textContent = "Copy blocked. Their code is " + x.code + "."; } } }, "Copy link"),
+        h("button", { type: "button", class: "sm danger", onclick: async () => { if (!confirm("Remove " + (x.label || "this seat") + "? Their code stops working right away.")) return; const r = await call({ action: "remove", code: x.code }); draw(r.ok ? "Removed." : (r.j.error || "Couldn't remove it.")); } }, "Remove")));
+      const name = h("input", { placeholder: "Teammate's first name", maxlength: "40", "aria-label": "Teammate name" });
+      const add = h("button", { type: "button", class: "sm primary", onclick: async () => { add.disabled = true; const r = await call({ action: "add", label: name.value }); add.disabled = false; draw(r.ok ? "Added. Copy their link and send it to them." : (r.j.error || "Couldn't add them.")); } }, "Add teammate");
+      tmBox.replaceChildren(h("h3", {}, "Team"), h("p", { class: "fine" }, `Give up to ${j.max} teammates their own code. They use your Pro plan and share your monthly scans. You can remove anyone at any time. (${j.seats.length} of ${j.max} used.)`),
+        ...rows, ...(j.seats.length < j.max ? [h("div", { class: "airow2" }, name, add)] : []), msg);
+    };
+    draw();
+  })();
   const aiKeys = keyStore(localStorage, acctKey());
   const aiNote = h("p", { class: "fine", "aria-live": "polite" });
   const aiRows = AI_IDS.map((pid) => {
@@ -1185,6 +1231,8 @@ function openSettings(first) {
         h("div", { class: "sh-sec" }, h("label", { class: "chk", style: "margin:0" }, att, "I'll only email businesses that publish their address, I'll honour opt-outs within 10 business days (CASL and CAN-SPAM), and what I offer is relevant to them."))),
       h("div", {}, h("h3", {}, "Live preview"), status, frameEl, h("p", { class: "fine" }, "Sample business shown. Real emails use what's found on each business's site."))),
       openBox, aiBox,
+      wkBox,
+      tmBox,
       h("div", { class: "sh-sec" }, h("h3", {}, "Do not contact"), h("p", { class: "fine" }, "Anyone here is blocked from every email, now and later."), supp),
       h("div", { class: "actions" }, isOwnerRole() ? h("a", { class: "btn", href: "/admin/" }, "Admin") : null,
         h("button", { type: "button", onclick: () => { S.cred = null; store.del("cred"); closeSheet(); showGate(); } }, "Sign out"),

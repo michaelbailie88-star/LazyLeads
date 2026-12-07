@@ -15,8 +15,8 @@ async function store() {
 const hash = (s) => crypto.createHash("sha256").update(String(s)).digest("hex").slice(0, 40);
 export const EMAIL_RE = /^[^\s@<>"',;:()\[\]\\]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
 export const MAX_SENDS = 3, IP_PER_HOUR = 5;
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const oneLine = (s, n) => String(s || "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
+export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+export const oneLine = (s, n) => String(s || "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
 
 export const configured = () => !!(env("BREVO_API_KEY") && env("BREVO_SENDER_EMAIL"));
 
@@ -40,7 +40,7 @@ export function codeEmail({ name, code, appUrl }) {
   return { subject, text, html };
 }
 
-async function sendBrevo({ to, name, subject, html, text }) {
+export async function sendBrevo({ to, name, subject, html, text }) {
   const r = await fetch("https://api.brevo.com/v3/smtp/email", {
     method: "POST", headers: { "api-key": env("BREVO_API_KEY"), "content-type": "application/json", accept: "application/json" },
     body: JSON.stringify({ sender: { email: env("BREVO_SENDER_EMAIL"), name: env("BREVO_SENDER_NAME") || "LazyLeads" }, to: [{ email: to, name: oneLine(name, 60) || to }], replyTo: { email: env("BREVO_SENDER_EMAIL") }, subject, htmlContent: html, textContent: text }),

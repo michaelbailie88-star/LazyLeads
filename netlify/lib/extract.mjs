@@ -203,6 +203,16 @@ function metaContent(html, name) {
   const c = tag.match(/content=["']([^"']*)["']/i);
   return c ? decodeEntities(c[1]).trim() : "";
 }
+// Does the home page show customer reviews anywhere? Reads only what the page itself shows: rating markup, a link to a review
+// site, a review widget, or a testimonials / reviews heading. It cannot see a Google rating, so "none found" means "none on their site".
+export function reviewSignals(html, text) {
+  const kinds = [];
+  if (/"@type"\s*:\s*"(?:AggregateRating|Review)"|itemprop=["'](?:ratingValue|reviewRating|aggregateRating)["']/i.test(html)) kinds.push("markup");
+  if (/href=["'][^"']*(?:g\.page\/r\/|writereview|yelp\.(?:com|ca)\/biz|tripadvisor\.[a-z.]+\/(?:Restaurant|Hotel|Attraction)_Review|homestars\.com|trustpilot\.com|bbb\.org\/[^"']*profile)/i.test(html)) kinds.push("link");
+  if (/elfsight|trustindex|birdeye|podium\.com|reviewsonmywebsite|shapo\.io|embedsocial|grade\.us|reviews\.io|yotpo|google-reviews|googlereviews|featurable/i.test(html)) kinds.push("widget");
+  if (/\b(?:testimonials?|customer reviews?|client reviews?|google reviews?|what (?:our )?(?:customers|clients|people|patients) (?:say|are saying)|reviews from our|our reviews|five[- ]star|5[- ]star)\b|\u2605{3,}|\u2B50/i.test(text)) kinds.push("text");
+  return kinds;
+}
 export function analyzeSite(html, text, { finalUrl = "", fetchMs = 0, now = new Date() } = {}) {
   const lower = html.toLowerCase();
   const title = decodeEntities(((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || "")).replace(/\s+/g, " ").trim();
@@ -229,10 +239,11 @@ export function analyzeSite(html, text, { finalUrl = "", fetchMs = 0, now = new 
   const thin = text.replace(/\s+/g, " ").length < 250;
   const noSolicit = /(no\s+(unsolicited|soliciting|solicitation|sales\s+calls|salespeople)|do\s+not\s+(email|contact|call)\s+(us\s+)?(with|about)\s+(offers?|services?|sales)|unsolicited\s+(emails?|offers?|proposals?)\s+(will\s+be\s+)?(ignored|deleted|not\s+(accepted|welcome)))/i.test(text);
   const https = /^https:/i.test(finalUrl);
+  const reviewKinds = reviewSignals(html, text);
   return {
     https, title, titleLen: title.length, description, descriptionLen: description.length, generator, builder: detectBuilder(html, generator),
     viewport, h1, copyrightYear, copyrightAge: copyrightYear ? Math.max(0, now.getFullYear() - copyrightYear) : null,
-    hasForm, telLink, emailLink, localBusinessSchema, images: imgs.length, imagesNoAlt: noAlt, legacy, parked, placeholder, thin, noSolicit,
+    hasForm, telLink, emailLink, localBusinessSchema, reviewProof: reviewKinds.length > 0, reviewKinds, images: imgs.length, imagesNoAlt: noAlt, legacy, parked, placeholder, thin, noSolicit,
     fetchMs, textLength: text.length,
   };
 }

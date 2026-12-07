@@ -91,6 +91,8 @@ export function siteFindings(sig, { host = "", now = new Date() } = {}) {
   else if (sig.fetchMs && sig.fetchMs < 1200) ok("fast", "It loads quickly.");
   if (sig.legacy) bad("legacy", 10, "Old-style build", "It's built in an older style that doesn't hold up on modern phones and browsers.");
   if (sig.thin) bad("thin", 10, "Almost no content", "There's very little on the page, so there isn't much to tell a customer why to choose you.");
+  if (sig.reviewProof === false && !sig.thin && !sig.parked && !sig.placeholder) bad("no_reviews", 5, "No reviews shown on their site", "I couldn't find any customer reviews or testimonials on your home page, so someone choosing between you and a competitor has nothing to go on.");
+  else if (sig.reviewProof === true) ok("reviews", "You show customer reviews on your site, which helps new customers trust you.");
   if (!sig.localBusinessSchema) bad("schema", 2, "No local-business markup", "Google isn't told your address, hours and services in a form it can use.");
   else ok("schema", "It tells Google your business details in a form it can use.");
   issues.sort((a, b) => b.pts - a.pts);

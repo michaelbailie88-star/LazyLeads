@@ -18,9 +18,11 @@ Public landing (`/`), user app (`/app/`), owner admin (`/admin/`). $0 to host on
 - Request access: the landing form posts to Netlify Forms (your notification email) and to `/api/ll-request`, which makes one code per email address and emails it through Brevo (store `ll-requests`). The same address gets the same code re-sent, at most 3 times; a revoked code is never re-sent. Limits: honeypot, 5 requests per IP per hour, daily cap on new codes.
 - Free search: `ll-search-run-background` queries OpenStreetMap on the server and stores the full result in the `ll-jobs` blob (key `job:<code>`). `ll-search-status` returns only the top 35% to a free code; the rest unlock after a plan is bought. Paid and legacy codes search without a limit, and site scans count against the monthly quota.
 - Plans: Starter $19/month (50 scans), Pro $49/month (300 scans), in CAD or USD via Stripe Payment Links.
+- Team seats (Pro): up to 3 teammate codes (`parent` field on the code record) that share the owner's plan and scan pool; managed at `/api/ll-team`. A seat pauses if the owner's code is paused, expired or not Pro.
+- Weekly fresh-leads email (Starter, Pro, owner): double opt-in, stop link in every email, top 10 businesses not shown before. Scheduled Mondays 13:00 UTC (`ll-digest-cron`), stored in the `ll-digests` blob. Needs `LAZYLEADS_KEY`, `BREVO_API_KEY`, `BREVO_SENDER_EMAIL`; optional `LAZYLEADS_URL`.
 
 ## What's in the app
-Explained score (Need, Value, Timing, Reach) · proof-based emails from HindSited findings · no-website hunter with a downloadable sample site (`js/mockup.js`) · pipeline and "Your work" sidebar (`js/pipeline-store.js`, `js/work-stats.js`) · follow-up drafts for email and DMs · brand colour picker.
+Explained score (Need, Value, Timing, Reach, incl. a "no reviews on their site" check) · proof-based emails from HindSited findings · no-website hunter with a downloadable sample site (`js/mockup.js`) · pipeline and "Your work" sidebar (`js/pipeline-store.js`, `js/work-stats.js`) · follow-up drafts for email and DMs · brand colour picker.
 
 ## Smart setup
 In Settings a user types their website and `/api/ll-brand` pulls logo, brand colour, business name, tagline, email, phone, address and a likely offer type (needs a valid key or code, costs no scans). Anything it can't find is listed so they fill it by hand.
