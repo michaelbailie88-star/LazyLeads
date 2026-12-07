@@ -46,7 +46,8 @@ function h(tag, attrs, ...kids) {
 }
 const link = (href, text, extra = {}) => h("a", { href, target: "_blank", rel: "noopener noreferrer", ...extra }, text);
 function toast(t) { const el = $("toast"); el.textContent = t; el.classList.remove("hidden"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.add("hidden"), 2800); }
-function say(t, err) { const m = $("msg"); m.textContent = t || ""; m.className = "msg" + (err ? " err" : ""); }
+// While a search runs this line is rewritten twice a second: it may grow but never shrink, so nothing below it jumps (reset when the search ends).
+function say(t, err) { const m = $("msg"); if (!S.busy) m.style.minHeight = ""; m.textContent = t || ""; m.className = "msg" + (err ? " err" : ""); if (S.busy) m.style.minHeight = Math.max(parseFloat(m.style.minHeight) || 0, m.offsetHeight) + "px"; }
 function download(name, text, type = "text/csv") {
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name;
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
@@ -319,7 +320,7 @@ async function runSearch(placeIdx = 0) {
       box.classList.remove("hidden");
     }
   } catch (e) { say(String((e && e.message) || e), true); }
-  finally { S.busy = false; $("btnSearch").disabled = false; }
+  finally { S.busy = false; $("btnSearch").disabled = false; $("msg").style.minHeight = ""; }
 }
 function drawNudge(n, plan, sc) {
   const box = $("nudge"); if (n >= 25) { box.classList.add("hidden"); return; }
