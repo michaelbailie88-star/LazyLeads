@@ -3,8 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png"><link rel="apple-touch-icon" href="/img/apple-touch-icon.png"><title>LazyLeads: find local clients and email them the right way</title>
-<meta name="description" content="LazyLeads finds local businesses across Canada and the United States that need what you sell, shows you how to reach them, and writes a designed email that follows Canada's CASL and the U.S. CAN-SPAM Act.">
+<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png"><link rel="apple-touch-icon" href="/img/apple-touch-icon.png"><title>LazyLeads: find local clients, see why they're worth it, email them the right way</title>
+<meta name="description" content="Find local businesses in Canada and the U.S. that need what you sell. Scored with a plain-English reason, checked with a free HindSited site audit, and emailed with a designed message that follows CASL and CAN-SPAM. 1 free search, then $19/month.">
+<link rel="canonical" href="https://lazyleads.net/">
+<meta name="robots" content="index,follow,max-image-preview:large">
+<meta property="og:type" content="website"><meta property="og:site_name" content="LazyLeads"><meta property="og:url" content="https://lazyleads.net/">
+<meta property="og:title" content="LazyLeads: find local clients, see why they're worth it, email them the right way"><meta property="og:description" content="Find local businesses in Canada and the U.S. that need what you sell. Scored with a plain-English reason, checked with a free HindSited site audit, and emailed with a designed message that follows CASL and CAN-SPAM. 1 free search, then $19/month."><meta property="og:image" content="https://lazyleads.net/img/logo.jpg">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="LazyLeads: find local clients, see why they're worth it, email them the right way"><meta name="twitter:description" content="Find local businesses in Canada and the U.S. that need what you sell. Scored with a plain-English reason, checked with a free HindSited site audit, and emailed with a designed message that follows CASL and CAN-SPAM. 1 free search, then $19/month."><meta name="twitter:image" content="https://lazyleads.net/img/logo.jpg">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"LazyLeads","url":"https://lazyleads.net/","applicationCategory":"BusinessApplication","operatingSystem":"Web","description":"Find local businesses in Canada and the U.S. that need what you sell. Scored with a plain-English reason, checked with a free HindSited site audit, and emailed with a designed message that follows CASL and CAN-SPAM. 1 free search, then $19/month.","publisher":{"@type":"Organization","name":"The Lazy Creator Company","address":{"@type":"PostalAddress","addressLocality":"Guelph","addressRegion":"ON","addressCountry":"CA"}},"offers":[{"@type":"Offer","name":"Free","price":"0","priceCurrency":"CAD","description":"1 free search"},{"@type":"Offer","name":"Starter","price":"19","priceCurrency":"CAD","description":"50 site scans per month"},{"@type":"Offer","name":"Pro","price":"49","priceCurrency":"CAD","description":"300 site scans per month"}]}</script>
 <link rel="stylesheet" href="/ds.css">
 <style>
  header{padding:18px 0}.brand{font-weight:800;letter-spacing:-.02em;font-size:1.15rem}.brand b{color:var(--lime)}.brand{display:inline-flex;align-items:center;gap:10px}.mk{border-radius:50%;border:2px solid var(--lime)}
@@ -17,12 +23,14 @@
  .mock .em{margin-top:8px;background:var(--navy);color:#fff;border-radius:12px;padding:10px 12px;font-size:.9rem}.mock .em b{color:var(--lime)}.hero p.lead{font-weight:700;font-size:1.2rem;max-width:34em;color:#FFF8E7}
  .hero h1 em{font-style:normal;color:var(--lime)}
  .steps{display:grid;gap:14px;margin:0;padding:0;list-style:none}
- @media(min-width:760px){.steps{grid-template-columns:repeat(3,1fr)}}
+ @media(min-width:760px){.steps{grid-template-columns:repeat(2,1fr)}}@media(min-width:1000px){.steps{grid-template-columns:repeat(4,1fr)}}
  .steps li{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:20px;box-shadow:var(--sh)}
  .steps .n{display:inline-grid;place-items:center;width:2.4em;height:2.4em;border-radius:50%;color:var(--navy);font-weight:800;margin-bottom:.6em}
- .steps li:nth-child(1){border-top:6px solid #B9F46A}.steps li:nth-child(2){border-top:6px solid #5FC21E}.steps li:nth-child(3){border-top:6px solid #1E7A34}
- .steps li:nth-child(1) .n{background:#B9F46A}.steps li:nth-child(2) .n{background:#5FC21E}.steps li:nth-child(3) .n{background:#1E7A34;color:#fff}
+ .steps li:nth-child(1){border-top:6px solid #B9F46A}.steps li:nth-child(2){border-top:6px solid #5FC21E}.steps li:nth-child(3){border-top:6px solid #1E7A34}.steps li:nth-child(4){border-top:6px solid #0F4C5C}
+ .steps li:nth-child(1) .n{background:#B9F46A}.steps li:nth-child(2) .n{background:#5FC21E}.steps li:nth-child(3) .n{background:#1E7A34;color:#fff}.steps li:nth-child(4) .n{background:#0F4C5C;color:#fff}
  section{padding:48px 0}
+ .feat{margin:0;padding:0;list-style:none;display:grid;gap:10px}@media(min-width:760px){.feat{grid-template-columns:1fr 1fr}}.feat li{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;color:#101a12}
+ .plans{display:grid;gap:14px}@media(min-width:760px){.plans{grid-template-columns:repeat(3,1fr)}}.plans>div{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:20px;box-shadow:var(--sh);color:#101a12}.plans h3{margin:0 0 .2em}.plans .pr{font-size:2rem;font-weight:800;margin:.1em 0}.plans .pr small{font-size:1rem;font-weight:600}
  .casl{background:var(--navy2);color:#fff;font-weight:600;border-radius:var(--r);padding:26px}
  .casl li{margin:.35em 0}.casl .fine{color:#FFF8E7;font-weight:600}.casl h2{color:var(--lime)}
  .access{max-width:520px}
@@ -61,20 +69,43 @@ footer{color:#fff;text-shadow:0 1px 3px rgba(0,20,8,.9)}
   <header><span class="brand"><img class="mk" src="/img/mark.png" alt="" width="36" height="36"><span>Lazy<b>Leads</b></span></span></header>
   <div class="hero">
    <div><h1>Find local businesses that need <em>what you sell.</em></h1>
-   <p class="lead">Pick a city and a type of business. LazyLeads lists who's there, shows you the best ones to contact first, and writes a designed email in your name. Searches Canada and the U.S., and follows the anti-spam laws of both.</p>
-   <a class="btn lime" href="#access">Request access</a></div>
+   <p class="lead">Pick a city and a type of business. LazyLeads lists who's there, scores each one with a plain-English reason, checks their website, and writes a designed email in your name. Searches Canada and the U.S., and follows the anti-spam laws of both. Your first search is free.</p>
+   <a class="btn lime" href="#access">Get your free search</a></div>
   </div>
  </div>
 </div>
 
 <main class="wrap">
  <section>
-  <h2>Three steps. No spreadsheet.</h2>
+  <h2>Four steps. No spreadsheet.</h2>
   <ol class="steps">
    <li><span class="n">1</span><h3>Search</h3><p>Type a city and what kind of business you want. "Bakeries", "plumbers", "small business", it all works.</p></li>
-   <li><span class="n">2</span><h3>See who's worth it</h3><p>Every business gets a score and a plain-English reason: how to reach them, what they're missing, and whether now is a good time.</p></li>
-   <li><span class="n">3</span><h3>Send a designed email</h3><p>Your logo, your colours, your work. Copy it into Gmail, personalise one line, send.</p></li>
+   <li><span class="n">2</span><h3>See who's worth it</h3><p>Every business gets a score and a plain-English breakdown: how easy they are to reach, what they're missing, and whether now is a good time.</p></li>
+   <li><span class="n">3</span><h3>Check the proof</h3><p>LazyLeads scans each site with HindSited and lists what's costing them customers. No website? You get a free sample site to show them.</p></li>
+   <li><span class="n">4</span><h3>Send, then follow up</h3><p>A designed email in your logo and colours, copied into your own inbox. Track who you've contacted and get follow-up drafts when it's time.</p></li>
   </ol>
+ </section>
+
+ <section>
+  <h2>What you get</h2>
+  <ul class="feat">
+   <li><b>Explained score.</b> Need, value, timing and reach, so you see why a business ranks where it does.</li>
+   <li><b>Proof-based emails.</b> Each email cites real findings from the business's own site, not generic flattery.</li>
+   <li><b>No-website hunter.</b> Finds businesses with no site and builds a sample page from their public details.</li>
+   <li><b>Your work tracker.</b> Pipeline, follow-ups due, and which business types reply to you.</li>
+   <li><b>Follow-up drafts.</b> Short, spaced nudges. Drafts and reminders only; nothing is sent for you.</li>
+   <li><b>Your brand.</b> Your logo, colours and case studies in every email.</li>
+  </ul>
+ </section>
+
+ <section>
+  <h2>Simple pricing</h2>
+  <div class="plans">
+   <div><h3>Free</h3><p class="pr">$0</p><p>1 full search. See the top 35% of results, with scores and reasons.</p></div>
+   <div><h3>Starter</h3><p class="pr">$19<small>/month</small></p><p>Unlimited searches and 50 site scans a month. Full results, emails and exports.</p></div>
+   <div><h3>Pro</h3><p class="pr">$49<small>/month</small></p><p>Unlimited searches and 300 site scans a month, for heavier outreach.</p></div>
+  </div>
+  <p class="fine" style="color:#FFF8E7;font-weight:600">Billed in Canadian or U.S. dollars.</p>
  </section>
 
  <section>
@@ -85,7 +116,7 @@ footer{color:#fff;text-shadow:0 1px 3px rgba(0,20,8,.9)}
     <li>Only emails addresses a business has <b>published itself</b>. Never guessed.</li>
     <li>Blocks anyone who says "no unsolicited messages", and anyone on your do-not-contact list.</li>
     <li>Your name, business and mailing address in every email, plus a one-line opt-out.</li>
-    <li>Two emails per business at most, spaced out, with a daily pace warning.</li>
+    <li>Touch limits per country: Canada allows 2 emails per business, 4 days apart. The U.S. allows 3, spaced 3, 5 and 7 days apart. A daily pace warning keeps you sensible.</li>
     <li>A consent log you can export: where each address came from and when you sent.</li>
    </ul>
    <p class="fine">LazyLeads is a tool, not legal advice. You are responsible for what you send.</p>
@@ -94,8 +125,8 @@ footer{color:#fff;text-shadow:0 1px 3px rgba(0,20,8,.9)}
 
  <section id="access">
   <div class="card access">
-   <h2>Request access</h2>
-   <p>Access is by invite while we're in early release. Tell us what you sell and we'll send you a code.</p>
+   <h2>Get your free search</h2>
+   <p>Tell us what you sell and we'll email you an invite code. It includes 1 free search and a few site scans each month. Upgrade when you're ready.</p>
    <form name="access" method="POST" action="/thanks.html" data-netlify="true" netlify-honeypot="bot-field" id="f">
     <input type="hidden" name="form-name" value="access">
     <p class="sr"><label>Leave empty <input name="bot-field" tabindex="-1" autocomplete="off"></label></p>
@@ -103,7 +134,7 @@ footer{color:#fff;text-shadow:0 1px 3px rgba(0,20,8,.9)}
     <label>Email <input name="email" type="email" required autocomplete="email"></label>
     <label>What do you sell? <input name="offer" required placeholder="e.g. websites, photography, bookkeeping"></label>
     <p class="fine">By requesting an invite you agree we may keep your name, email and what you sell to create your code and run your account. See our <a href="/privacy.html">Privacy Policy</a>.</p>
-    <button class="primary" type="submit">Request an invite</button>
+    <button class="primary" type="submit">Email me my code</button>
     <p class="msg" id="m" role="status"></p>
    </form>
    <a id="openApp" class="btn lime openapp hidden" href="/app/">Open LazyLeads &rarr;</a>
@@ -113,7 +144,7 @@ footer{color:#fff;text-shadow:0 1px 3px rgba(0,20,8,.9)}
 </main>
 
 <footer class="wrap">
- <p>LazyLeads is a product of The Lazy Creator Company, Guelph, Ontario. Business data is from OpenStreetMap contributors and each business's own public website. It may be incomplete or out of date. LazyLeads does not provide legal advice. <a href="/privacy.html">Privacy Policy</a></p>
+ <p>LazyLeads is a product of The Lazy Creator Company, Guelph, Ontario. Business data is from OpenStreetMap contributors and each business's own public website. Site checks are by HindSited. It may be incomplete or out of date. LazyLeads does not provide legal advice. <a href="/privacy.html">Privacy Policy</a></p>
 </footer>
 <script>
  var f=document.getElementById("f"),m=document.getElementById("m");
