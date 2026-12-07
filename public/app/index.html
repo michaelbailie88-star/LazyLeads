@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/ds.css"><link rel="stylesheet" href="app.css">
 </head><body>
 <header class="dark topbar"><div class="wrap bar">
-  <a class="brand" href="/app/"><img class="mk" src="/img/mark.png" alt="" width="34" height="34"><span>Lazy<b>Leads</b></span></a>
+  <div class="bar-l"><button class="menu hidden" id="btnWork" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Your work"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span><span class="dot hidden" id="workDue"></span></button><a class="brand" href="/app/"><img class="mk" src="/img/mark.png" alt="" width="34" height="34"><span>Lazy<b>Leads</b></span></a></div>
   <div class="bar-r"><span class="pill hidden" id="scansLeft"></span><button class="sm" id="btnSettings" type="button">Settings</button></div>
 </div></header>
 
@@ -79,6 +79,8 @@
 </main>
 
 <div id="sheet" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="sheetTitle"><div class="panel"><div id="sheetBody"></div></div></div>
+<div class="work-back hidden" id="workBack"></div>
+<aside class="work hidden" id="work" role="dialog" aria-modal="true" aria-labelledby="workTitle" tabindex="-1"><div class="work-h"><h2 id="workTitle">Your work</h2><button type="button" class="sm" id="workClose">Close</button></div><div class="work-b" id="workBody"></div></aside>
 <div class="toast hidden" id="toast" role="status"></div>
 <script type="module" src="app.js"></script>
 </body></html>

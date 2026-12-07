@@ -2,7 +2,7 @@ import { CATEGORIES, CATEGORY_GROUPS, categoryById, COUNTRIES, countryOf, region
 import { resolve, related } from "../js/intent.js";
 import { socialUrl, presenceOf, tally, matchesPresence, PRESENCE_FILTERS } from "../js/presence.js";
 import { geocode, overpassTiled, nominatimFallback, bigTowns, fetchTowns, parseElements, normName } from "../js/osm.js";
-import { scoreLead, markMultiLocation, hostOf, TIER_ORDER, siteFindings } from "../js/score.js";
+import { scoreLead, markMultiLocation, hostOf, TIER_ORDER, siteFindings, SCORE_WEIGHTS, TIER_CUTS } from "../js/score.js";
 import { buildEmail, callScript, hindsitedLink } from "../js/email.js";
 import { composeOutreach, composeLinks, proofFromAudit } from "../js/email-composer.js";
 import { buildSocialMessage, assessSocial, NETWORKS } from "../js/social-message.js";
@@ -13,6 +13,7 @@ import { assessFor, effectiveMode, policyFor, footerNotices, suggestMode, optOut
 import { csv } from "../js/util.js";
 import { SENDER } from "../js/config.js";
 import { STAGES, createPipeline, idbBackend, stageForStatus, statusForStage, dueText } from "../js/pipeline-store.js";
+import { pipelineStats, dueList } from "../js/work-stats.js";
 import { PROVIDERS as AI, PROVIDER_IDS as AI_IDS, keyStore, maskKey, validKey, draftOpener } from "../js/byok-ai.js";
 import { fetchAudit, mergeAudit, renderAudit, waitingForSpeed, SPEED_POLL_MS } from "../js/hindsited-bridge.js";
 
@@ -167,7 +168,7 @@ async function checkSession(cred) {
   if (!r.ok) throw new Error(j.error || `Couldn't check that (${r.status}).`);
   return j;
 }
-function showGate(msg) { $("main").classList.add("hidden"); $("gate").classList.remove("hidden"); S.session = null; drawScansLeft(); $("gateMsg").textContent = msg || ""; $("gateMsg").className = "msg" + (msg ? " err" : ""); }
+function showGate(msg) { $("btnWork").classList.add("hidden"); closeWork(true); $("main").classList.add("hidden"); $("gate").classList.remove("hidden"); S.session = null; drawScansLeft(); $("gateMsg").textContent = msg || ""; $("gateMsg").className = "msg" + (msg ? " err" : ""); }
 // Saved leads, scans, notes, do-not-contact list, consent log and profile belong to one account. Signing in as a
 // different account parks the previous account's data (kept, never deleted) and loads the new account's own.
 const ACCT_KEYS = ["leads", "enrich", "meta", "ids", "suppress", "log", "profile", "searches", "audit", "teaser", "slock"];
@@ -191,7 +192,7 @@ async function enter(cred) {
   const resume = cred === S.cred;
   S.session = await checkSession(cred); S.cred = cred; store.set("cred", cred);
   swapAccount(cred, S.session.role === "owner", resume);
-  $("gate").classList.add("hidden"); $("main").classList.remove("hidden"); drawScansLeft();
+  $("gate").classList.add("hidden"); $("main").classList.remove("hidden"); $("btnWork").classList.remove("hidden"); drawScansLeft();
   if (new URLSearchParams(location.search).get("fill") === "tlcc") { // one-tap: load The Lazy Creator Company details into this account's settings (address and the sending-rules confirmation stay yours)
     const q = new URLSearchParams(location.search); q.delete("fill"); history.replaceState(null, "", location.pathname + (q.toString() ? "?" + q : ""));
     const cur = S.profile || emptyProfile(), o = ownerProfile();
@@ -205,7 +206,7 @@ async function enter(cred) {
   if (S.ids.length < had) { store.set("ids", S.ids); say(`${had - S.ids.length} saved results couldn't be restored (too big for this browser's storage). Search again, with a city or category, for a fresh list.`, true); }
   rescoreAll(); if (S.ids.length) { $("results").classList.remove("hidden"); renderList(); }
   unlockServer();
-  countPipe().catch(() => {});
+  pipeSync(); // brings the pipeline up to date with saved statuses, then counts it (and the follow-ups due on the menu button)
   if (new URLSearchParams(location.search).get("paid")) pollPaid();
 }
 
@@ -769,7 +770,8 @@ async function syncPipeline() {
     else if (want === "New" && rec.outcome !== "unsubscribed") await p.move(id, "Found");
   }
 }
-async function countPipe() { const p = getPipe(); if (!p) { pipeN = 0; return; } try { pipeN = (await p.all()).length; } catch { pipeN = 0; } $("nPipe").textContent = pipeN || ""; }
+function drawWorkDot(n) { const d = $("workDue"); d.textContent = n > 9 ? "9+" : String(n); d.classList.toggle("hidden", !n); $("btnWork").setAttribute("aria-label", n ? `Your work, ${n} follow-up${n === 1 ? "" : "s"} due` : "Your work"); }
+async function countPipe() { const p = getPipe(); if (!p) { pipeN = 0; drawWorkDot(0); return; } try { const all = await p.all(); pipeN = all.length; drawWorkDot(dueList(all).length); } catch { pipeN = 0; drawWorkDot(0); } $("nPipe").textContent = pipeN || ""; }
 // call after any change to a lead's status or tracking; harmless if the browser can't keep a pipeline
 function pipeSync() { return pq(async () => { await syncPipeline(); await countPipe(); }).catch(() => {}); }
 // a pipeline action also updates the status the rest of the app shows, so the two never disagree
@@ -815,9 +817,77 @@ function pipeCard(r, g) {
   const out = closed ? (r.outcome === "won" ? "Won" : r.outcome === "unsubscribed" ? "Unsubscribed. Never email again" : "Not interested") : "";
   const cnt = (n) => (r.social || []).filter((x) => x.network === n).length;
   const sent = [r.emails.length ? `${r.emails.length} email${r.emails.length === 1 ? "" : "s"}` : "", cnt("facebook") ? `${cnt("facebook")} Facebook` : "", cnt("instagram") ? `${cnt("instagram")} Instagram` : ""].filter(Boolean).join(", ");
+  const tag = [r.booked ? "Call booked" : "", r.value ? money(r.value) : ""].filter(Boolean);
+  const showVal = g !== "Found" && r.outcome !== "lost" && r.outcome !== "unsubscribed";
+  const val = showVal ? h("input", { type: "number", inputmode: "decimal", min: "0", step: "any", placeholder: "Deal value, $", "aria-label": "Deal value in dollars for " + (r.name || "business") }) : null;
+  if (val) { val.value = r.value ? String(r.value) : ""; val.addEventListener("change", () => pipeAct(r.id, (p) => p.setValue(r.id, val.value))); }
+  const bk = g === "Replied" || (closed && r.outcome === "won") ? btn(r.booked ? "Call booked ✓ (undo)" : "Mark call booked", () => pipeAct(r.id, (p) => p.setBooked(r.id, !r.booked))) : null;
   return h("article", { class: "pcard" + (g === "Follow-Up Ready" ? " due" : "") }, h("div", { class: "pnm" }, nameEl),
-    due || out || sent ? h("div", { class: "pdue" }, [out || due, out ? "" : sent && sent + " sent"].filter(Boolean).join(" · ")) : null,
-    h("div", { class: "pacts" }, ...acts), note, r.outcome === "unsubscribed" ? null : mv);
+    due || out || sent || tag.length ? h("div", { class: "pdue" }, [out || due, out ? "" : sent && sent + " sent", ...tag].filter(Boolean).join(" · ")) : null,
+    acts.some(Boolean) || bk ? h("div", { class: "pacts" }, ...acts, bk) : null, h("div", { class: "pfields" }, val, note), r.outcome === "unsubscribed" ? null : mv);
+}
+
+// ---------- "Your work" sidebar: today's follow-ups, funnel, results, best business types, how the score works
+const money = (n) => "$" + Number(n || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
+const pct = (x) => (x == null ? "–" : Math.round(x * 100) + "%");
+const wkSec = (title, count, ...kids) => h("details", { class: "wk", open: true }, h("summary", {}, title, count ? h("b", {}, String(count)) : null), h("div", { class: "wk-in" }, ...kids));
+const wkRow = (k, v, note) => h("div", { class: "wk-row" }, h("span", {}, k), h("b", {}, v), note ? h("small", {}, note) : null);
+function openCardFromWork(id) { if (!S.leads[id]) return; closeWork(true); $("results").classList.remove("hidden"); openCard(id); }
+function showPipeFromWork() { closeWork(true); S.view = "pipe"; $("results").classList.remove("hidden"); renderList(); $("results").scrollIntoView({ block: "start" }); }
+async function drawWork() {
+  const box = $("workBody"), tok = (drawWork.t = (drawWork.t || 0) + 1), p = getPipe();
+  if (!p) { box.replaceChildren(h("p", { class: "fine" }, "This browser can't keep a pipeline here (storage is blocked). Your businesses and statuses still work.")); return; }
+  box.replaceChildren(h("p", { class: "fine" }, "Loading…"));
+  let recs;
+  try { await pq(async () => { await syncPipeline(); await p.refresh(); }); recs = await p.all(); await countPipe(); }
+  catch { box.replaceChildren(h("p", { class: "fine" }, "Couldn't open your pipeline. Close this and try again.")); return; }
+  if (tok !== drawWork.t || $("work").classList.contains("hidden")) return;
+  const st = pipelineStats(recs, { catOf: (id) => (S.leads[id] && S.leads[id].catLabel) || "" });
+  const next = recs.filter((r) => r.stage === "Email 1 Sent" && !r.exhausted && r.nextFollowUpAt && !st.due.some((d) => d.id === r.id)).sort((a, b) => a.nextFollowUpAt.localeCompare(b.nextFollowUpAt))[0];
+  const today = st.due.length
+    ? [h("div", { class: "wk-list" }, ...st.due.slice(0, 8).map((d) => { const r = recs.find((x) => x.id === d.id); return h("button", { type: "button", class: "wk-item", disabled: !S.leads[d.id], onclick: () => openCardFromWork(d.id) }, h("span", {}, d.name || "Business"), h("small", {}, dueText(r))); })),
+       st.due.length > 8 ? h("p", { class: "fine" }, `And ${st.due.length - 8} more in the pipeline.`) : null]
+    : [h("p", { class: "fine" }, !st.tracked ? "Nothing tracked yet. Emailing or messaging a business, or changing its status, puts it in your pipeline." : next ? `Nothing due. Next up: ${next.name || "a business"} (${dueText(next).toLowerCase()}).` : "Nothing due right now.")];
+  const top = Math.max(st.tracked, 1);
+  const bar = (label, n) => h("div", { class: "wk-bar" }, h("span", {}, label), h("i", {}, h("u", { style: `width:${Math.round((n / top) * 100)}%` })), h("b", {}, String(n)));
+  const ids = S.ids.filter((id) => S.scores[id]), tc = (t) => ids.filter((id) => S.scores[id].tier === t).length;
+  const W = SCORE_WEIGHTS;
+  box.replaceChildren(
+    wkSec("Follow-ups due", st.due.length, ...today, h("button", { type: "button", class: "sm", onclick: showPipeFromWork }, "Open pipeline")),
+    wkSec("Funnel", 0, bar("Tracked", st.tracked), bar("Contacted", st.contacted), bar("Replied", st.replied), bar("Booked", st.booked), bar("Won", st.won),
+      st.lost || st.unsubscribed ? h("p", { class: "fine" }, [st.lost ? `${st.lost} not interested` : "", st.unsubscribed ? `${st.unsubscribed} unsubscribed` : ""].filter(Boolean).join(" · ")) : null),
+    wkSec("Results", 0,
+      wkRow("Reply rate", pct(st.replyRate), st.contacted ? `${st.replied} of ${st.contacted} contacted` : "Send your first message to start this"),
+      wkRow("Average time to reply", st.avgDaysToReply == null ? "–" : `${st.avgDaysToReply} day${st.avgDaysToReply === 1 ? "" : "s"}`, st.avgDaysToReply == null ? "" : "First message to when you marked the reply"),
+      wkRow("Won", String(st.won), st.replied ? `${pct(st.winRate)} of replies` : ""),
+      wkRow("Won value", money(st.valueWon), st.won && !st.valueWon ? "Add a deal value on the card" : st.avgDeal ? `${money(st.avgDeal)} average` : ""),
+      wkRow("Open pipeline value", money(st.valueOpen), st.valueOpen ? "" : "Add deal values on pipeline cards"),
+      wkRow("Sent, last 7 days", String(st.touches7)), wkRow("Sent, last 30 days", String(st.touches30))),
+    wkSec("Best business types", 0, ...(st.cats.length ? [...st.cats.slice(0, 6).map((g) => h("div", { class: "wk-cat" }, h("b", {}, g.cat), h("span", {}, `${g.contacted} contacted · ${g.replied} replied · ${g.won} won`))), st.contacted < 20 ? h("p", { class: "fine" }, "Early days: with under 20 contacts, these swing a lot. Treat them as hints.") : null] : [h("p", { class: "fine" }, "Shows once you've contacted a few businesses.")])),
+    wkSec("How the score works", 0,
+      h("p", { class: "fine" }, "Every business gets a score out of 100. Open any business to see each reason and its points."),
+      h("div", { class: "wk-score" }, ...[["Need", W.need, "how much their online presence needs help"], ["Value", W.value, "how valuable that kind of client is"], ["Timing", W.timing, "whether their busy season is coming"], ["Reach", W.reach, "how easily you can contact them"]].map(([k, n, t]) => h("div", {}, h("b", {}, `${k} · up to ${n}`), h("span", {}, t)))),
+      h("p", { class: "fine" }, `Hot is ${TIER_CUTS.hot}+, warm ${TIER_CUTS.warm}–${TIER_CUTS.hot - 1}, cool ${TIER_CUTS.cool}–${TIER_CUTS.warm - 1}, low below ${TIER_CUTS.cool}. Chains and anyone who asked not to be contacted are skipped.`),
+      ids.length ? h("p", { class: "fine" }, `Your current list: ${tc("hot")} hot · ${tc("warm")} warm · ${tc("cool")} cool · ${tc("low")} low.`) : null));
+}
+let workFrom = null;
+function openWork() {
+  if ($("main").classList.contains("hidden")) return;
+  workFrom = document.activeElement; $("work").classList.remove("hidden"); $("workBack").classList.remove("hidden"); $("btnWork").setAttribute("aria-expanded", "true"); document.body.style.overflow = "hidden";
+  $("work").focus(); drawWork();
+}
+function closeWork(quiet) {
+  if ($("work").classList.contains("hidden")) return;
+  drawWork.t = (drawWork.t || 0) + 1; $("work").classList.add("hidden"); $("workBack").classList.add("hidden"); $("btnWork").setAttribute("aria-expanded", "false"); document.body.style.overflow = "";
+  if (!quiet && workFrom && document.contains(workFrom)) workFrom.focus(); workFrom = null;
+}
+function trapWork(e) {
+  if ($("work").classList.contains("hidden")) return;
+  if (e.key === "Escape") { e.preventDefault(); closeWork(); return; }
+  if (e.key !== "Tab") return;
+  const f = [...$("work").querySelectorAll("button:not([disabled]),summary,input,a[href]")].filter((x) => x.offsetParent !== null); if (!f.length) return;
+  const a = f[0], z = f[f.length - 1];
+  if (e.shiftKey && (document.activeElement === a || document.activeElement === $("work"))) { e.preventDefault(); z.focus(); } else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); }
 }
 
 // ---------- email composer
@@ -1117,6 +1187,7 @@ function init() {
     try { await enter({ kind: /^LL-/i.test(v) ? "code" : "key", value: /^LL-/i.test(v) ? v.toUpperCase() : v }); } catch (err) { showGate(String(err.message)); }
   });
   $("btnSettings").onclick = () => openSettings(false);
+  $("btnWork").onclick = () => ($("work").classList.contains("hidden") ? openWork() : closeWork()); $("workClose").onclick = () => closeWork(); $("workBack").onclick = () => closeWork(); document.addEventListener("keydown", trapWork);
   $("btnEnrichAll").onclick = enrichVisible; $("btnStop").onclick = () => { S.stop = true; };
   $("btnCsv").onclick = openExport;
   $("btnLog").onclick = () => { if (!S.log.length) { toast("Nothing logged yet."); return; } download("lazyleads-consent-log.csv", csv(CONSENT_HEAD, S.log.map(consentRow))); };

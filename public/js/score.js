@@ -98,6 +98,7 @@ export function siteFindings(sig, { host = "", now = new Date() } = {}) {
 }
 
 // ---------------------------------------------------------------- the score
+export const TIER_CUTS = { hot: 70, warm: 52, cool: 34 };
 const VALUE_BASE = [0, 6, 9, 12, 15, 18];
 const FREE_MAIL = /^(gmail|googlemail|hotmail|outlook|live|msn|yahoo|ymail|icloud|me|aol|rogers|bell|sympatico|telus|shaw|videotron|cogeco|eastlink|sasktel|mts)\.(com|ca|net)$/i;
 
@@ -209,7 +210,7 @@ export function scoreLead(lead, enrich, ctx = {}) {
   if (!emails.length && !lead.email && !phone && !social) { total = Math.min(total, 30); flags.push("No way to reach them yet"); }
   total = Math.max(0, Math.min(100, Math.round(total)));
   const skip = chain || dnc || (sig && sig.noSolicit);
-  tierLabel = skip ? "skip" : total >= 70 ? "hot" : total >= 52 ? "warm" : total >= 34 ? "cool" : "low";
+  tierLabel = skip ? "skip" : total >= TIER_CUTS.hot ? "hot" : total >= TIER_CUTS.warm ? "warm" : total >= TIER_CUTS.cool ? "cool" : "low";
 
   // ---- what to do
   let angle;
@@ -228,3 +229,5 @@ export function scoreLead(lead, enrich, ctx = {}) {
 }
 
 export const TIER_ORDER = { hot: 0, warm: 1, cool: 2, low: 3, skip: 4 };
+// The score is out of 100: these are the most each part can add, and the totals where a lead becomes hot / warm / cool.
+export const SCORE_WEIGHTS = { need: 45, value: 20, timing: 10, reach: 25 };

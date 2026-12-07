@@ -161,11 +161,18 @@ export function createPipeline(backend, { now = () => Date.now() } = {}) {
     await backend.put(r); return r;
   }
   async function setNote(id, note) { const r = await need(id); r.note = String(note || "").slice(0, 2000); await backend.put(r); return r; }
+  // What the deal is worth in dollars (0 clears it), and whether a call or meeting is booked. Both are the user's own entries.
+  async function setValue(id, v) {
+    const n = v === "" || v == null ? 0 : Number(v);
+    if (!Number.isFinite(n) || n < 0 || n > 10000000) throw new Error("Enter a dollar amount of 0 or more.");
+    const r = await need(id); r.value = Math.round(n * 100) / 100; await backend.put(r); return r;
+  }
+  async function setBooked(id, on, { at = now() } = {}) { const r = await need(id); r.booked = on ? iso(at) : null; await backend.put(r); return r; }
 
   const all = () => backend.all();
   async function byStage() { const out = Object.fromEntries(STAGES.map((s) => [s, []])); for (const r of await backend.all()) (out[r.stage] || (out[r.stage] = [])).push(r); for (const s of STAGES) out[s].sort((a, b) => (a.nextFollowUpAt || a.stageAt).localeCompare(b.nextFollowUpAt || b.stageAt)); return out; }
   async function counts() { const o = Object.fromEntries(STAGES.map((s) => [s, 0])); let won = 0, closed = 0; for (const r of await backend.all()) { o[r.stage] = (o[r.stage] || 0) + 1; if (r.stage === "Won/Closed") { closed++; if (r.outcome === "won") won++; } } return { ...o, total: Object.values(o).reduce((a, b) => a + b, 0), won, closed }; }
-  return { upsertFound, emailSent, socialSent, refresh, replied, close, move, setNote, get: (id) => backend.get(id), all, byStage, counts, remove: (id) => backend.delete(id), clear: () => backend.clear() };
+  return { upsertFound, emailSent, socialSent, refresh, replied, close, move, setNote, setValue, setBooked, get: (id) => backend.get(id), all, byStage, counts, remove: (id) => backend.delete(id), clear: () => backend.clear() };
 }
 
 // "Follow up with Joe's Plumbing today" / "in 3 days" / "2 days overdue", for the card.
