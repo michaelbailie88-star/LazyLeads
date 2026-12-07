@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png"><link rel="apple-touch-icon" href="/img/apple-touch-icon.png"><title>LazyLeads: find local clients and email them the right way</title>
-<meta name="description" content="LazyLeads finds local businesses across Canada that need what you sell, shows you how to reach them, and writes a designed email that follows CASL.">
+<meta name="description" content="LazyLeads finds local businesses across Canada and the United States that need what you sell, shows you how to reach them, and writes a designed email that follows Canada's CASL and the U.S. CAN-SPAM Act.">
 <link rel="stylesheet" href="/ds.css">
 <style>
  header{padding:18px 0}.brand{font-weight:800;letter-spacing:-.02em;font-size:1.15rem}.brand b{color:var(--lime)}.brand{display:inline-flex;align-items:center;gap:10px}.mk{border-radius:50%;border:2px solid var(--lime)}
@@ -60,7 +60,7 @@ footer{color:#fff;text-shadow:0 1px 3px rgba(0,20,8,.9)}
   <header><span class="brand"><img class="mk" src="/img/mark.png" alt="" width="36" height="36"><span>Lazy<b>Leads</b></span></span></header>
   <div class="hero">
    <div><h1>Find local businesses that need <em>what you sell.</em></h1>
-   <p class="lead">Pick a city and a type of business. LazyLeads lists who's there, shows you the best ones to contact first, and writes a designed email in your name. Built for Canadian rules.</p>
+   <p class="lead">Pick a city and a type of business. LazyLeads lists who's there, shows you the best ones to contact first, and writes a designed email in your name. Searches Canada and the U.S., and follows the anti-spam laws of both.</p>
    <a class="btn lime" href="#access">Request access</a></div>
   </div>
  </div>
@@ -79,7 +79,7 @@ footer{color:#fff;text-shadow:0 1px 3px rgba(0,20,8,.9)}
  <section>
   <div class="casl">
    <h2>Made to keep you out of trouble</h2>
-   <p>Canada's anti-spam law (CASL) is strict. LazyLeads is built around it:</p>
+   <p>Canada's anti-spam law (CASL) is strict, and the U.S. has CAN-SPAM. LazyLeads searches both countries and is built around both laws:</p>
    <ul>
     <li>Only emails addresses a business has <b>published itself</b>. Never guessed.</li>
     <li>Blocks anyone who says "no unsolicited messages", and anyone on your do-not-contact list.</li>
@@ -101,6 +101,7 @@ footer{color:#fff;text-shadow:0 1px 3px rgba(0,20,8,.9)}
     <label>Your name <input name="name" required autocomplete="name"></label>
     <label>Email <input name="email" type="email" required autocomplete="email"></label>
     <label>What do you sell? <input name="offer" required placeholder="e.g. websites, photography, bookkeeping"></label>
+    <p class="fine">By requesting an invite you agree we may keep your name, email and what you sell to create your code and run your account. See our <a href="/privacy.html">Privacy Policy</a>.</p>
     <button class="primary" type="submit">Request an invite</button>
     <p class="msg" id="m" role="status"></p>
    </form>
@@ -110,7 +111,7 @@ footer{color:#fff;text-shadow:0 1px 3px rgba(0,20,8,.9)}
 </main>
 
 <footer class="wrap">
- <p>LazyLeads is a product of The Lazy Creator Company, Guelph, Ontario. Business data is from OpenStreetMap contributors and each business's own public website. It may be incomplete or out of date. LazyLeads does not provide legal advice.</p>
+ <p>LazyLeads is a product of The Lazy Creator Company, Guelph, Ontario. Business data is from OpenStreetMap contributors and each business's own public website. It may be incomplete or out of date. LazyLeads does not provide legal advice. <a href="/privacy.html">Privacy Policy</a></p>
 </footer>
 <script>
  var f=document.getElementById("f"),m=document.getElementById("m");

@@ -37,7 +37,7 @@ export const searchInfo = (r) => ({ used: r.searches || 0, limit: tierOf(r) === 
 
 const view = (code, r, now = new Date()) => ({
   code, label: r.label || "", tier: tierOf(r), searches: r.searches || 0, limit: limitOf(r), used: r.month === monthKey(now) ? r.used : 0, month: monthKey(now),
-  revoked: !!r.revoked, expiresAt: r.expiresAt || null, createdAt: r.createdAt, lastUsed: r.lastUsed || null,
+  revoked: !!r.revoked, expiresAt: r.expiresAt || null, createdAt: r.createdAt, lastUsed: r.lastUsed || null, firstSeenAt: r.firstSeenAt || null, lastSeenAt: r.lastSeenAt || null,
   totalUsed: (r.totalUsed || 0), note: r.note || "", currency: r.currency || null,
 });
 
@@ -89,6 +89,19 @@ export function scannedRecently(auth, host, now = new Date()) {
   if (auth.role === "owner") return true;
   const hk = hostKey(host), list = auth.rec && Array.isArray(auth.rec.scanned) ? auth.rec.scanned : [];
   return !!hk && list.some((x) => x && x.h === hk && now - new Date(x.at) < SCANNED_DAYS * 864e5);
+}
+
+// ---------- who has actually opened the app (feeds the owner's stats). Only dates are kept, written at most once an hour per code.
+export const SEEN_EVERY_MS = 60 * 60 * 1000;
+export async function recordSeen(auth, now = new Date()) {
+  if (!auth || auth.role !== "user") return false;
+  const { s, r } = await readCode(auth.code);
+  if (!r) return false;
+  if (r.firstSeenAt && r.lastSeenAt && now - new Date(r.lastSeenAt) < SEEN_EVERY_MS) return false;
+  if (!r.firstSeenAt) r.firstSeenAt = now.toISOString();
+  r.lastSeenAt = now.toISOString();
+  await s.setJSON(auth.code, r);
+  return true;
 }
 
 // ---------- searches (the free trial allows FREE_SEARCHES; paid and legacy codes are unlimited)

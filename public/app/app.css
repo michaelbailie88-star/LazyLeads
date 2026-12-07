@@ -366,3 +366,4 @@ body::before{content:"";position:fixed;top:0;left:0;width:100%;height:100vh;heig
 @media(max-width:900px),(hover:none){
  .gl,.sh-sec,.pcol,.scan,.tp .sec,.prof-grid>*{-webkit-backdrop-filter:none;backdrop-filter:none}
 }
+.ftr{text-align:center;margin:6px 0 0;padding:6px 0 calc(18px + env(safe-area-inset-bottom))}.ftr,.ftr a{color:#fff;font-weight:700;text-shadow:0 1px 3px rgba(0,20,8,.8)}

@@ -12,6 +12,14 @@
  .bar{height:8px;border-radius:99px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;background:var(--navy)}
  .bar.hi i{background:var(--hot)}
  .off{opacity:.85}.off .code,.off b{color:var(--muted)}
+ .fun{display:grid;gap:8px;margin:10px 0}.fun .row2{display:grid;grid-template-columns:130px 1fr 74px;gap:10px;align-items:center}
+ .fun .bar{height:14px}.fun .bar i{background:var(--lime)}.fun b{text-align:right}
+ .spark{display:flex;align-items:flex-end;gap:2px;height:64px;margin:8px 0 2px}.spark span{flex:1;display:flex;flex-direction:column;justify-content:flex-end;gap:1px;height:100%}
+ .spark i{display:block;border-radius:2px 2px 0 0;min-height:0}.spark .rq{background:var(--navy)}.spark .op{background:var(--lime)}
+ .legend{display:flex;gap:14px;flex-wrap:wrap}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+ .ppl{display:grid;gap:6px;margin-top:10px}.ppl .p{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:8px 0;border-top:1px solid var(--line)}
+ .ppl .p .fine{grid-column:1/-1} .ppl .p .tag{align-self:start;justify-self:end}
+ @media(max-width:520px){.fun .row2{grid-template-columns:100px 1fr 64px}}
 </style></head><body>
 <header class="dark"><div class="wrap top"><b style="display:inline-flex;align-items:center;gap:10px"><img src="/img/mark.png" alt="" width="30" height="30" style="border-radius:50%;border:2px solid var(--lime)"><span>Lazy<span style="color:var(--lime)">Leads</span> admin</span></b><span><a href="/app/" style="color:#fff">Open app</a> <button class="sm hidden" id="out">Sign out</button></span></div></header>
 <main class="wrap" style="padding-top:20px;padding-bottom:60px">
@@ -22,7 +30,12 @@
  </div>
  <div id="panel" class="hidden">
   <div class="stats" id="stats"></div>
-  <div class="card"><h3>New invite code</h3>
+  <div class="card" id="statsCard"><h3>People &amp; activity</h3><p class="fine" id="sNote">Worked out from invite codes only. No tracking scripts or cookies.</p>
+   <div class="fun" id="funnel"></div>
+   <div class="spark" id="spark" aria-label="Last 30 days"></div>
+   <div class="fine legend"><span><i class="rq" style="background:var(--navy)"></i>Got a code</span><span><i style="background:var(--lime)"></i>Opened the app</span><span id="sLast"></span></div>
+   <details style="margin-top:12px"><summary id="pSum">People</summary><div class="ppl" id="people"></div></details></div>
+  <div class="card" style="margin-top:14px"><h3>New invite code</h3>
    <div class="row three"><label>Who is it for <input id="nLabel" placeholder="e.g. Sam, photographer"></label>
    <label>Scans per month <input id="nLimit" type="number" min="1" max="5000" value="100"></label>
    <label>Expires (optional) <input id="nExp" type="date"></label></div>
@@ -61,7 +74,21 @@
      el("button",{class:"sm danger",onclick:function(){if(confirm("Delete "+c.code+" permanently?"))act({action:"delete",code:c.code},"Deleted")}},"Delete"))));
   });
  }
- function load(){return api({action:"list"}).then(render)}
+function ago(t){if(!t)return "never";var d=Math.floor((Date.now()-new Date(t))/864e5);return d<=0?"today":d===1?"yesterday":d+" days ago"}
+ var STAGE={waiting:"Code not opened yet",opened:"Opened the app",searched:"Searched",scanned:"Scanned a site",paid:"Paying"};
+ function renderStats(d){
+  var t=d.totals,f=$("funnel");f.replaceChildren();
+  d.funnel.forEach(function(x){f.append(el("div",{class:"row2"},el("span",{},x.label),el("div",{class:"bar"},el("i",{style:"width:"+x.pct+"%"})),el("b",{},x.n+" · "+x.pct+"%")))});
+  var sp=$("spark");sp.replaceChildren();var mx=1;d.series.forEach(function(x){mx=Math.max(mx,x.requested,x.opened)});
+  d.series.forEach(function(x){sp.append(el("span",{title:x.date+": "+x.requested+" got a code, "+x.opened+" opened"},el("i",{class:"op",style:"height:"+Math.round(x.opened/mx*100)+"%"}),el("i",{class:"rq",style:"height:"+Math.round(x.requested/mx*100)+"%"})))});
+  $("sLast").textContent="Last 30 days · "+t.active7+" active this week · "+t.active30+" this month · "+t.searchesAll+" searches · "+t.scansAll+" scans";
+  $("sNote").textContent=t.requested+" asked for access on the site"+(t.added?" · "+t.added+" codes you made by hand":"")+" · "+(d.tiers.starter+d.tiers.pro)+" paying · "+t.paused+" paused. Worked out from invite codes only; no tracking scripts or cookies.";
+  $("pSum").textContent="People ("+d.people.length+")";var P=$("people");P.replaceChildren();
+  d.people.forEach(function(p){P.append(el("div",{class:"p"},el("b",{},p.name+(p.paused?" (paused)":"")),el("span",{class:"tag map"},STAGE[p.stage]),
+   el("span",{class:"fine"},(p.email?p.email+" · ":"")+(p.auto?"asked on the site ":"added by you ")+ago(p.createdAt)+" · last seen "+ago(p.lastSeenAt)+" · "+p.searches+(p.searches===1?" search, ":" searches, ")+p.scans+(p.scans===1?" scan":" scans")+" · "+p.tier)))});
+  if(!d.people.length)P.append(el("p",{class:"fine"},"Nobody yet."));
+ }
+ function load(){return Promise.all([api({action:"list"}),api({action:"stats"})]).then(function(r){render(r[0]);renderStats(r[1])})}
  function act(b,msg){api(b).then(function(){toast(msg);return load()}).catch(function(e){toast(e.message)})}
  $("go").onclick=function(){K=$("key").value.trim();$("lm").textContent="Checking…";$("lm").className="msg";
   load().then(function(){try{sessionStorage.setItem("ll_admin",K)}catch(e){}$("login").classList.add("hidden");$("panel").classList.remove("hidden");$("out").classList.remove("hidden")}).catch(function(e){K="";$("lm").textContent=e.message;$("lm").className="msg err"})};
