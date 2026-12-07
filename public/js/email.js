@@ -19,7 +19,7 @@ const FONT = "Arial,Helvetica,sans-serif";
 // proof (optional, from email-composer.js): { hook, link } - one real HindSited finding about their homepage and the link to their free report.
 // It is only used when the sender's offer is about websites (offer.scan), so the email stays relevant to what they sell.
 // notices (optional, from compliance.js): extra footer lines a law needs, e.g. CAN-SPAM's "this is a commercial message" for U.S. businesses.
-export function buildEmail({ lead, enrich, scored, profile, reportUrl = "", personalLine = "", basis = null, to = null, now = new Date(), proof = null, notices = [] }) {
+export function buildEmail({ lead, enrich, scored, profile, reportUrl = "", personalLine = "", basis = null, to = null, now = new Date(), proof = null, notices = [], followUp = null }) {
   const eff = effective(profile);
   const track = scored.track;
   const siteUrl = (enrich && (enrich.finalUrl || enrich.site)) || lead.website || "";
@@ -34,7 +34,8 @@ export function buildEmail({ lead, enrich, scored, profile, reportUrl = "", pers
   const accent = hexOk(profile.accent) ? profile.accent : "#0b1020", onAccent = textOn(accent);
   const useScan = eff.offer.scan && track === "B" && !!enrich && !!enrich.signals;
   const fnd = useScan ? siteFindings(enrich.signals, { host, now }) : { issues: [], good: [] };
-  const topIssues = fnd.issues.slice(0, 4), works = fnd.good.slice(0, 3);
+  const fu = followUp && Number(followUp.step) >= 1 ? followUp : null; // a nudge after an earlier email: short, no lists, same sender details and opt-out
+  const topIssues = fu ? [] : fnd.issues.slice(0, 4), works = fu ? [] : fnd.good.slice(0, 3);
   const noSite = eff.offer.scan && track === "A";
   const hook = eff.offer.scan && !noSite && proof && typeof proof.hook === "string" ? proof.hook.trim() : "";
   const proofLink = hook && proof.link && /^https:\/\//i.test(proof.link) ? proof.link : "";
@@ -52,7 +53,16 @@ export function buildEmail({ lead, enrich, scored, profile, reportUrl = "", pers
   else paras.push(`I came across ${lead.name}${where} while looking at ${category} businesses in the area.`);
   (noSite ? eff.pitchNoSite : eff.pitch).forEach((p) => paras.push(T(p)));
   if (useScan && !topIssues.length && !hook) paras.splice(1, 0, "Honestly, the site passes the basics. If you ever want it refreshed or want a second pair of eyes on it, I'm happy to help.");
-  const bullets = eff.bullets.map(T);
+  const bullets = fu ? [] : eff.bullets.map(T);
+
+  if (fu) {
+    const d = Math.round(Number(fu.daysAgo)), ago = d >= 1 ? `${d} day${d === 1 ? "" : "s"} ago` : "recently";
+    const topic = hook && host ? `your website (${host})` : noSite ? `a website for ${lead.name}` : lead.name;
+    paras = [`I emailed you ${ago} about ${topic}. Inboxes get busy, so I'm following up ${fu.last ? "one last time" : "once"} in case it got buried.`];
+    if (hook && host) paras.push(`The thing I noticed on ${host}: ${hook.replace(/^(Your|There's|There|The|On|When|Something|One|It)\b/, (w) => w.toLowerCase())}`);
+    paras.push(fu.last ? "This is my last note, so I won't keep filling your inbox. If the timing is ever right, just reply and I'll pick it up from there. No reply needed otherwise." : "If it's worth a quick look, just reply. If not, no worries at all.");
+    subject = `Following up: ${subject}`;
+  }
 
   const reason = basisSentence(basis || { type: "own-site", host: host || "your website" }, lead, eff.offer.label);
   const unsubMail = `mailto:${profile.email}?subject=${encodeURIComponent("Unsubscribe")}`;
@@ -60,7 +70,7 @@ export function buildEmail({ lead, enrich, scored, profile, reportUrl = "", pers
   const sig = [profile.name, profile.business, profile.website, profile.email, profile.phone, profile.address].filter(Boolean);
   const cta = profile.ctaUrl && profile.ctaUrl.trim() ? profile.ctaUrl.trim() : `mailto:${profile.email}?subject=${encodeURIComponent("Re: " + subject)}`;
   const ctaLabel = (profile.ctaLabel || "Reply to this email").slice(0, 40);
-  const work = (profile.work || []).filter((w) => w.url), cases = (profile.cases || []).filter((w) => w.url);
+  const work = fu ? [] : (profile.work || []).filter((w) => w.url), cases = fu ? [] : (profile.cases || []).filter((w) => w.url);
 
   // ---------------- plain text
   const t = [hello, ""];

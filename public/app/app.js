@@ -896,6 +896,14 @@ function trapWork(e) {
   if (e.shiftKey && (document.activeElement === a || document.activeElement === $("work"))) { e.preventDefault(); z.focus(); } else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); }
 }
 
+// Is this the 2nd (or later) message to them on this channel? Then the wording becomes a short nudge. Drafts only: the user sends it.
+function followOf(id, network) {
+  const m = S.meta[id] || {}, l = S.leads[id]; if (!l) return null;
+  const sent = network ? (m.social && m.social[network]) : { count: m.emailCount, at: m.emailedAt };
+  const step = Number(sent && sent.count) || 0; if (step < 1) return null;
+  const max = policyFor(effectiveMode({ profile: profile(), lead: l }).mode, profile()).maxTouches, t = Date.parse(sent.at);
+  return { step, last: step + 1 >= max, daysAgo: Number.isFinite(t) ? Math.max(0, (Date.now() - t) / 86400000) : 0 };
+}
 // ---------- email composer
 function openMail(id, preferred) {
   const em = emailsOf(id); if (!em.length) return;
@@ -905,7 +913,7 @@ function drawMail() {
   const c = S.mail, id = c.id, l = S.leads[id], s = S.scores[id], en = S.enrich[id] || null, m = S.meta[id] || {};
   const ctx = { lead: l, enrich: en, email: c.to, profile: profile(), meta: m, suppression: suppressSet(), sentToday: sentToday() };
   const a0 = assessFor(ctx), notices = footerNotices({ profile: profile(), lead: l });
-  const r = composeOutreach({ lead: l, enrich: en, scored: s, profile: profile(), reportUrl: m.reportUrl || "", personalLine: c.personal, basis: a0.basis, to: [c.to], now: new Date(), audit: S.audit[id] || null, notices });
+  const r = composeOutreach({ lead: l, enrich: en, scored: s, profile: profile(), reportUrl: m.reportUrl || "", personalLine: c.personal, basis: a0.basis, to: [c.to], now: new Date(), audit: S.audit[id] || null, followUp: followOf(id), notices });
   const autoSubject = r.subject, cleanSubj = (v) => String(v || "").replace(/[\r\n]+/g, " ").trim();
   if (cleanSubj(c.subject)) r.subject = cleanSubj(c.subject);
   const a = assessFor({ ...ctx, subject: r.subject, text: r.text });
@@ -921,7 +929,7 @@ function drawMail() {
   // the subject or the finished text changed: run the legal checks again, and lock the send buttons if something now blocks
   const recheck = () => { c.a = assessFor({ ...ctx, subject: c.r.subject, text: c.r.text }); warnBox.replaceChildren(...warnNodes(c.a)); gated.forEach((b) => { b.disabled = !c.a.allowed; }); };
   const per = h("textarea", { rows: 2, placeholder: "Optional: one personal line, e.g. “Loved the new patio photos.”" }); per.value = c.personal;
-  per.addEventListener("input", () => { c.personal = per.value; clearTimeout(drawMail.t); drawMail.t = setTimeout(() => { const f = $("sheetBody").querySelector("iframe"); if (f) { const b = composeOutreach({ lead: l, enrich: en, scored: s, profile: profile(), reportUrl: m.reportUrl || "", personalLine: c.personal, basis: a.basis, to: [c.to], now: new Date(), audit: S.audit[id] || null, notices }); if (cleanSubj(c.subject)) b.subject = cleanSubj(c.subject); c.r = b; f.srcdoc = frame(b.html); recheck(); } }, 250); });
+  per.addEventListener("input", () => { c.personal = per.value; clearTimeout(drawMail.t); drawMail.t = setTimeout(() => { const f = $("sheetBody").querySelector("iframe"); if (f) { const b = composeOutreach({ lead: l, enrich: en, scored: s, profile: profile(), reportUrl: m.reportUrl || "", personalLine: c.personal, basis: a.basis, to: [c.to], now: new Date(), audit: S.audit[id] || null, followUp: followOf(id), notices }); if (cleanSubj(c.subject)) b.subject = cleanSubj(c.subject); c.r = b; f.srcdoc = frame(b.html); recheck(); } }, 250); });
   // optional: the user's own free AI key (kept in this browser) drafts ONE opening line. Never the subject, address or opt-out.
   const keys = keyStore(localStorage, acctKey()), aiProv = keys.pick(profile().aiProvider);
   const aiBtn = aiProv ? h("button", { type: "button", class: "sm", onclick: async () => {
@@ -1007,7 +1015,7 @@ function mockupSection(id, l, en) {
   return h("div", { class: "sh-sec" }, ...kids);
 }
 function openDm(id, network) { S.open = id; S.mail = { id, dm: network, personal: "", mode: "short", text: null }; openSheet(); drawDm(); }
-const dmBuild = (c) => buildSocialMessage({ lead: S.leads[c.id], enrich: S.enrich[c.id] || null, profile: profile(), network: c.dm, personalLine: c.personal, proof: proofFromAudit(S.audit[c.id] || null) });
+const dmBuild = (c) => buildSocialMessage({ lead: S.leads[c.id], enrich: S.enrich[c.id] || null, profile: profile(), network: c.dm, personalLine: c.personal, proof: proofFromAudit(S.audit[c.id] || null), followUp: followOf(c.id, c.dm) });
 function drawDm() {
   const c = S.mail, id = c.id, l = S.leads[id], lab = NETWORKS[c.dm].label, r = dmBuild(c); c.r = r;
   const a = dmAssess(id, c.dm); c.a = a;

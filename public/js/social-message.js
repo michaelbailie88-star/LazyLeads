@@ -12,7 +12,7 @@ export const NETWORKS = { facebook: { label: "Facebook", limit: 5000 }, instagra
 export const SHORT_MAX = 950;
 const messengerUrl = (u) => { const m = /^https:\/\/facebook\.com\/([A-Za-z0-9.\-]+)$/.exec(u || ""); return m && m[1] !== "profile.php" ? `https://m.me/${m[1]}` : u; };
 
-export function buildSocialMessage({ lead, enrich = null, profile, network, personalLine = "", proof = null }) {
+export function buildSocialMessage({ lead, enrich = null, profile, network, personalLine = "", proof = null, followUp = null }) {
   const net = NETWORKS[network]; if (!net) throw new Error("Unknown network");
   const pres = presenceOf(lead, enrich), url = network === "facebook" ? pres.fb : pres.ig;
   const eff = effective(profile), first = greetingName(enrich), hello = first ? `Hi ${first},` : "Hi there,";
@@ -58,6 +58,14 @@ export function buildSocialMessage({ lead, enrich = null, profile, network, pers
   ];
   let short = build(variants[variants.length - 1]);
   for (const v of variants) { const t = build(v); if (t.length <= SHORT_MAX) { short = t; break; } }
+  // a nudge after an earlier message here: one compact version (sender, contact details, address and opt-out stay in)
+  const fu = followUp && Number(followUp.step) >= 1 ? followUp : null;
+  if (fu) {
+    const d = Math.round(Number(fu.daysAgo)), ago = d >= 1 ? `${d} day${d === 1 ? "" : "s"} ago` : "recently";
+    const nudge = `I messaged you here ${ago} about ${lead.name}. Following up ${fu.last ? "one last time" : "once"} in case it got buried. ${fu.last ? "No reply needed if it's not for you, and I won't message again." : "Happy to send a couple of examples if you're curious."}`;
+    const msg = build([hello + (personalLine.trim() ? " " + personalLine.trim() : ""), nudge, tail, stop]);
+    return { network, label: net.label, limit: net.limit, profileUrl: url, openUrl: network === "facebook" ? messengerUrl(url) : url, full: msg, short: msg, reason, followUp: true };
+  }
   return { network, label: net.label, limit: net.limit, profileUrl: url, openUrl: network === "facebook" ? messengerUrl(url) : url, full, short, reason };
 }
 
