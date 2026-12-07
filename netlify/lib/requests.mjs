@@ -26,7 +26,7 @@ export function codeEmail({ name, code, appUrl }) {
   const subject = "Your LazyLeads access code";
   const text = [`Hi ${first},`, "", "Thanks for asking for access to LazyLeads. Here is your invite code:", "", code, "",
     `Open LazyLeads (your code fills in by itself): ${openUrl}`, "Or open it at " + appUrl + " and paste the code when it asks. Then set up your sender details (about a minute).", "",
-    "Your code includes one free search so you can try it out. It shows the top 35% of the results; a plan unlocks the rest.", "",
+    "Your code includes one free search so you can try it out. It shows the top 65% of the results; a plan unlocks the rest.", "",
     "You're getting this one email because you asked for a code on the LazyLeads site. We won't add you to a mailing list.", "",
     "The Lazy Creator Company, Guelph, Ontario"].join("\n");
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;color:#0E1A0C;line-height:1.55">
@@ -35,7 +35,7 @@ export function codeEmail({ name, code, appUrl }) {
 <p style="margin:18px 0 22px"><span style="display:inline-block;background:#0E1A0C;color:#ACFC04;font-size:24px;font-weight:700;letter-spacing:.08em;padding:12px 20px;border-radius:10px;font-family:Consolas,Menlo,monospace">${esc(code)}</span></p>
 <p style="margin:0 0 8px;text-align:center"><a href="${esc(openUrl)}" style="display:block;background:#ACFC04;color:#0E1A0C;text-decoration:none;font-weight:800;font-size:20px;padding:18px 24px;border-radius:14px;border:2px solid #0E1A0C">Open LazyLeads &rarr;</a></p>
 <p style="margin:0 0 20px;text-align:center;font-size:13px;color:#4E5A47">One tap. Your code fills in by itself.</p>
-<p style="font-size:14px">If the button does not fill it in, open <a href="${esc(appUrl)}" style="color:#0A3D22">${esc(appUrl)}</a> and paste the code. Then set up your sender details (about a minute). Your code includes one free search so you can try it out. It shows the top 35% of the results; a plan unlocks the rest.</p>
+<p style="font-size:14px">If the button does not fill it in, open <a href="${esc(appUrl)}" style="color:#0A3D22">${esc(appUrl)}</a> and paste the code. Then set up your sender details (about a minute). Your code includes one free search so you can try it out. It shows the top 65% of the results; a plan unlocks the rest.</p>
 <p style="font-size:12px;color:#4E5A47">You're getting this one email because you asked for a code on the LazyLeads site. We won't add you to a mailing list.<br>The Lazy Creator Company, Guelph, Ontario</p></div>`;
   return { subject, text, html };
 }

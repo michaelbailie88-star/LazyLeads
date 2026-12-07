@@ -410,8 +410,8 @@ function drawNudge(n, plan, sc) {
 // ---------- list
 const emailsOf = (id) => { const l = S.leads[id], en = S.enrich[id]; return [...new Set([...(((en && en.emails) || []).map((e) => e.email)), l.email].filter(Boolean))]; };
 const phoneOf = (id) => { const l = S.leads[id], en = S.enrich[id]; return l.phone || (en && en.phones && en.phones[0] && en.phones[0].phone) || ""; };
-// ---------- free plan teaser: the one free search shows its best 35%; the rest stays locked until a plan is bought
-const TEASER = 0.35;
+// ---------- free plan teaser: the one free search shows its best 65%; the rest stays locked until a plan is bought
+const TEASER = 0.65;
 const isFreeTier = () => !!S.session && !isOwnerRole() && S.session.tier === "free";
 const rankOrder = (a, b) => TIER_ORDER[S.scores[a].tier] - TIER_ORDER[S.scores[b].tier] || S.scores[b].total - S.scores[a].total;
 // The unlocked set is fixed when a result is first seen, so scanning or editing a business never shifts which ones are open.

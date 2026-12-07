@@ -24,17 +24,17 @@ test("cleanRequest keeps plain values only and rejects junk", () => {
   assert.deepEqual(r.plan.cats, ["plumber"]); assert.equal(r.scope.radiusKm, 60);
   assert.equal(cleanRequest({ ...REQ, plan: { cats: [], terms: [], broad: false } }), null);
 });
-test("splitOpen: best 35%, rounded up, at least one", () => {
+test("splitOpen: best 65%, rounded up, at least one", () => {
   const mk = (n) => Array.from({ length: n }, (_, i) => ({ id: "n" + i, name: "B" + i, catId: "plumber", website: "", lat: 1, lon: 1 }));
-  assert.equal(splitOpen(mk(20)).open.length, 7); assert.equal(splitOpen(mk(1)).open.length, 1); assert.equal(splitOpen(mk(0)).open.length, 0);
+  assert.equal(splitOpen(mk(20)).open.length, 13); assert.equal(splitOpen(mk(1)).open.length, 1); assert.equal(splitOpen(mk(0)).open.length, 0);
 });
 test("free account: server search returns only the open share; the locked businesses never leave the server", async () => {
   const c = await setup(); mapUp();
   try {
     assert.equal((await post(runHandler, c, REQ)).status, 202);
     const j = await (await post(statusHandler, c, { action: "get" })).json();
-    assert.equal(j.status, "done"); assert.equal(j.total, 20); assert.equal(j.leads.length, 7); assert.equal(j.locked, 13);
-    assert.equal(new Set(j.leads.map((l) => l.id)).size, 7);
+    assert.equal(j.status, "done"); assert.equal(j.total, 20); assert.equal(j.leads.length, 13); assert.equal(j.locked, 7);
+    assert.equal(new Set(j.leads.map((l) => l.id)).size, 13);
     const raw = JSON.stringify(j); for (const l of els.slice(0, 20)) if (!j.leads.some((x) => x.id.endsWith(String(l.id)))) assert.ok(!raw.includes(l.tags.name + '"'), "locked business leaked: " + l.tags.name);
     const sneaky = await post(statusHandler, c, { action: "unlock" }); assert.equal(sneaky.status, 402);
     const info = await (await post((r) => import("../netlify/functions/ll-session.mjs").then((m) => m.default(r)), c, {})).json(); assert.equal(info.search.used, 1);

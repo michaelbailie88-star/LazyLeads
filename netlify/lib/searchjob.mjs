@@ -4,7 +4,7 @@ import { overpassTiled, nominatimFallback, fetchTowns, bigTowns, parseElements }
 import { markMultiLocation, scoreLead, TIER_ORDER } from "../../public/js/score.js";
 import { categoryById } from "../../public/js/categories.js";
 
-export const OPEN_SHARE = 0.35;
+export const OPEN_SHARE = 0.65;
 const UA = "LazyLeads/1.0 (+https://lazyleads.net; thelazycreatorco@gmail.com)";
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
