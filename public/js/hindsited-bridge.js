@@ -48,6 +48,16 @@ export function badges(a, max = MAX_BADGES) {
   if (!a || !Array.isArray(a.topIssues)) return [];
   return a.topIssues.slice(0, max).map((i) => ({ label: i.plainEnglish, severity: i.severity === "high" || i.severity === "medium" ? i.severity : "low", hook: i.emailHook, evidence: i.evidence || "" }));
 }
+// The short preview shown on each business in the list: {tone, text} or null when HindSited hasn't checked them.
+// tone: high | medium | low | good | warn (drives the colour). Text is always plain, never markup.
+export function previewOf(a, now = Date.now()) {
+  if (!a) return null;
+  if (a.reachable === false) return { tone: "warn", text: "Their site didn't load for HindSited. Check it by hand." };
+  const n = a.issueCount || (a.topIssues || []).length, top = badges(a, 1)[0];
+  const speed = a.mobileSpeedScore != null ? `Phone speed ${a.mobileSpeedScore}/100` : waitingForSpeed(a, now) ? "Phone speed coming" : "";
+  const head = n && top ? `${n} problem${n === 1 ? "" : "s"}: ${top.label}` : n ? `${n} problem${n === 1 ? "" : "s"} found` : "No major problems on their homepage";
+  return { tone: n && top ? top.severity : n ? "low" : "good", text: [head, speed].filter(Boolean).join(" · ") };
+}
 // One line under the heading: what was checked and when.
 export function summaryLine(a, now = Date.now()) {
   if (!a) return "";

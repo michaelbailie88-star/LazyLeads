@@ -10,12 +10,12 @@ import { exportCsv as crmCsv, PRESETS as CSV_PRESETS } from "../js/crm-export.js
 import { OFFERS, SWATCHES, emptyProfile, ownerProfile, profileProblems, effective, offerById } from "../js/profile.js";
 import { consentRecord, unsubscribeRecord, CONSENT_HEAD, consentRow, isSuppressed } from "../js/casl.js";
 import { assessFor, effectiveMode, policyFor, footerNotices, suggestMode, optOutDeadline, discoveryFor, senderCountry, regionModeOf, MODES, US_TOUCH_CHOICES } from "../js/compliance.js";
-import { csv } from "../js/util.js";
+import { csv, hexOk, normHex, textOn, contrast } from "../js/util.js";
 import { SENDER } from "../js/config.js";
 import { STAGES, createPipeline, idbBackend, stageForStatus, statusForStage, dueText } from "../js/pipeline-store.js";
 import { pipelineStats, dueList } from "../js/work-stats.js";
 import { PROVIDERS as AI, PROVIDER_IDS as AI_IDS, keyStore, maskKey, validKey, draftOpener } from "../js/byok-ai.js";
-import { fetchAudit, mergeAudit, renderAudit, waitingForSpeed, SPEED_POLL_MS } from "../js/hindsited-bridge.js";
+import { fetchAudit, mergeAudit, renderAudit, waitingForSpeed, previewOf, SPEED_POLL_MS } from "../js/hindsited-bridge.js";
 
 const $ = (id) => document.getElementById(id);
 const isEmailAddr = (s) => /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(String(s || "").trim());
@@ -500,6 +500,7 @@ function renderList() {
       h("span", { class: "badge " + s.tier }, s.total),
       h("span", {}, h("span", { class: "nm" }, l.name), h("span", { class: "sb" }, [l.catLabel, cityOf(l)].filter(Boolean).join(" · ")),
         h("span", { class: "why" }, s.flags[0] || s.trackLabel),
+        hsPreview(id),
         h("span", { class: "icons" }, h("span", { class: "ic" + (ems.length ? "" : " off") }, "email"), h("span", { class: "ic" + (ph ? "" : " off") }, "phone"), h("span", { class: "ic" + (l.website || soc ? "" : " off") }, "web"),
           S.queue.has(id) ? h("span", { class: "ic st" }, "queued") : S.scan[id] === "loading" ? h("span", { class: "ic st" }, "scanning…") : S.scan[id] && S.scan[id].error ? h("span", { class: "ic st" }, "scan failed") : l.website && !en ? h("span", { class: "ic st" }, "not scanned") : null,
           m.status && m.status !== "New" ? h("span", { class: "ic st" }, m.status) : null,
@@ -507,6 +508,8 @@ function renderList() {
   }
   if (!ids.length) box.append(openIds().length ? h("div", { class: "nudge" }, h("div", {}, `All ${openIds().length} results are hidden by your filters.`), h("div", { class: "chips" }, h("button", { type: "button", class: "chip primary", onclick: resetFilters }, "Show all results"))) : h("p", { class: "fine" }, "Nothing matches these filters."));
 }
+// the HindSited check, as a short piece of every business that has one
+function hsPreview(id) { const v = previewOf(S.audit[id]); return v ? h("span", { class: "hs-prev " + v.tone }, h("b", {}, "HindSited"), h("span", {}, v.text)) : null; }
 function resetFilters() { $("fTier").value = ""; $("fStatus").value = ""; $("fPresence").value = ""; $("fEmail").checked = false; $("fHide").checked = false; renderList(); }
 
 // ---------- scanning
@@ -540,6 +543,7 @@ async function auditLead(id, force) {
   S.audit[id] = mergeAudit(S.audit[id], r.audit); store.set("audit", S.audit);
   if (r.quota && S.session) { S.session.quota = r.quota; drawScansLeft(); }
   if (S.open === id) drawSheet();
+  if (S.view === "biz" && !$("results").classList.contains("hidden")) renderList(); // the new HindSited preview shows on the business row
   if (r.audit.speedPending) pollSpeed(id, acct);
   return S.audit[id];
 }
@@ -1057,13 +1061,29 @@ function openSettings(first) {
     pick("regionMode", "Rules for U.S. businesses", [["CA_CASL", "Canadian rules everywhere (strictest)"], ["US_CANSPAM", "U.S. rules (CAN-SPAM)"]]),
     pick("usTouches", "Emails per U.S. business", US_TOUCH_CHOICES.map((n) => [n, `${n} emails (a first email, then follow-ups)`])), regionNoteEl);
   regionNote();
-  const hex = h("input", { placeholder: "#0b1020", "aria-label": "Brand colour hex" }); hex.value = p.accent || ""; hex.addEventListener("input", () => { p.accent = hex.value.trim(); sw(); prev(); });
-  const swBox = h("div", { class: "sw" }); const sw = () => swBox.replaceChildren(...SWATCHES.map(([c, n]) => h("button", { type: "button", style: `background:${c};border-color:${c}`, "aria-label": n, "aria-pressed": String(p.accent === c), onclick: () => { p.accent = c; hex.value = c; sw(); prev(); } }))); sw();
+  const hex = h("input", { placeholder: "#0b1020", "aria-label": "Brand colour hex code", maxlength: "7", autocomplete: "off", spellcheck: "false" }); hex.value = p.accent || "";
+  const cp = h("input", { type: "color", class: "cpick", "aria-label": "Pick a brand colour" });
+  const swBox = h("div", { class: "sw" }), brandBox = h("div", { class: "bprev" }), contrastEl = h("div", { class: "fine", "aria-live": "polite" });
+  const setAccent = (c, typed) => { p.accent = c; if (!typed) hex.value = c; sw(); prev(); };
+  hex.addEventListener("input", () => { const n = normHex(hex.value); setAccent(n || hex.value.trim(), true); });
+  hex.addEventListener("change", () => { const n = normHex(hex.value); if (n) { hex.value = n; setAccent(n); } });
+  cp.addEventListener("input", () => setAccent(cp.value));
+  // shows the colour the way the email will: header colour with the logo (or business name) straight on it, and a button
+  const brandPrev = () => {
+    const ok = hexOk(p.accent), bg = ok ? p.accent : "#0b1020", fg = textOn(bg), ratio = contrast(bg, fg);
+    brandBox.style.background = bg; brandBox.style.color = fg;
+    const mark = /^https:\/\//.test(p.logoUrl || "") ? h("img", { src: p.logoUrl, alt: "Your logo", referrerpolicy: "no-referrer", onerror: (e) => e.target.replaceWith(h("b", {}, p.business || "Your business")) }) : h("b", {}, p.business || "Your business");
+    brandBox.replaceChildren(mark, h("span", { class: "bbtn", style: `background:${fg};color:${bg}` }, "Button"));
+    contrastEl.textContent = !ok ? "Type a colour like #0f766e, or pick one above." : ratio >= 4.5 ? `Text on this colour is easy to read (${ratio.toFixed(1)}:1).` : `Text on this colour is hard to read (${ratio.toFixed(1)}:1). Try a darker or lighter one.`;
+    contrastEl.className = "fine" + (ok && ratio < 4.5 ? " bad" : "");
+  };
+  const sw = () => { swBox.replaceChildren(...SWATCHES.map(([c, n]) => h("button", { type: "button", style: `background:${c};border-color:${c}`, title: n, "aria-label": n, "aria-pressed": String((p.accent || "").toLowerCase() === c), onclick: () => setAccent(c) }))); if (hexOk(p.accent)) cp.value = p.accent.toLowerCase(); brandPrev(); }; sw();
   const att = h("input", { type: "checkbox" }); att.checked = !!p.attested; att.addEventListener("change", () => { p.attested = att.checked; p.attestedAt = att.checked ? new Date().toISOString() : null; prev(); });
   const status = h("div", {}), frameEl = h("iframe", { class: "prev", sandbox: "", title: "Live email preview" });
   const supp = h("textarea", { rows: 4, placeholder: "One per line: an email, a domain, or a website" }); supp.value = S.suppress.join("\n");
   function prev() {
     if (typeof noteHint === "function") noteHint();
+    brandPrev(); // the logo link or business name may have changed
     const pr = profileProblems(p); status.replaceChildren(pr.length ? h("div", { class: "warn" }, h("b", {}, "Still needed: "), pr.map((x) => x.text).join("; ")) : h("div", { class: "warn ok" }, "Profile complete. You can email."));
     clearTimeout(prev.t); prev.t = setTimeout(() => {
       const lead = { id: "sample", name: "Maple Leaf Bakery", catId: "bakery", catLabel: "Bakeries & pastry shops", city: "Guelph", website: "", email: "hello@mapleleafbakery.ca" };
@@ -1134,7 +1154,7 @@ function openSettings(first) {
         area("pitch", "Your pitch (optional)", "Leave blank to use a ready-made one. Blank line = new paragraph. Use {business} {city} {category}.", 4),
         area("bullets", "Bullet points (optional, one per line)", "", 3),
         inp("ctaLabel", "Button text", "Reply to this email"), inp("ctaUrl", "Button link (optional, https://)", "https://calendly.com/you"),
-        h("h3", { class: "sec" }, "Look"), h("label", {}, "Brand colour", swBox, hex), inp("logoUrl", "Logo link (optional, https://…png)", "https://"),
+        h("h3", { class: "sec" }, "Look"), h("div", { class: "cpick-wrap" }, h("span", { class: "lbl" }, "Brand colour (email header and buttons)"), h("div", { class: "cprow" }, cp, hex), swBox, brandBox, contrastEl), inp("logoUrl", "Logo link (optional, https://…png)", "https://"),
         area("work", "Your work (one per line: Name | https://link | short description)", "Smith Bakery site | https://smithbakery.ca | Site and photos", 4, (a) => toLines(a, true), (v) => parseLines(v, true)),
         area("cases", "Case studies (Name | https://link)", "", 3, (a) => toLines(a, false), (v) => parseLines(v, false)),
         h("div", { class: "sh-sec" }, h("label", { class: "chk", style: "margin:0" }, att, "I'll only email businesses that publish their address, I'll honour opt-outs within 10 business days (CASL and CAN-SPAM), and what I offer is relevant to them."))),

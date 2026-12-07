@@ -2,7 +2,8 @@
 import { SENDER, LIVE_SITES, CASE_STUDIES } from "./config.js";
 import { hexOk } from "./util.js";
 
-export const SWATCHES = [["#0b1020", "Midnight"], ["#0f766e", "Teal"], ["#4338ca", "Indigo"], ["#c2410c", "Burnt orange"], ["#15803d", "Forest"], ["#be123c", "Crimson"]];
+export const SWATCHES = [["#0b1020", "Midnight"], ["#0f766e", "Teal"], ["#4338ca", "Indigo"], ["#c2410c", "Burnt orange"], ["#15803d", "Forest"], ["#be123c", "Crimson"],
+  ["#1e3a8a", "Navy"], ["#0369a1", "Ocean"], ["#0e7490", "Cyan"], ["#047857", "Emerald"], ["#4d7c0f", "Moss"], ["#b45309", "Gold"], ["#dc2626", "Red"], ["#db2777", "Pink"], ["#7e22ce", "Purple"], ["#334155", "Slate"], ["#1f2937", "Charcoal"], ["#78350f", "Brown"]];
 
 // Offer presets. scan = the pitch is built around a website check (HindSited). Tokens: {business} {city} {category} {host} {me} {mybiz}
 export const OFFERS = [

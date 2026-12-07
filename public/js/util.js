@@ -2,6 +2,8 @@ export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&a
 export const csvCell = (v) => { let t = String(v ?? ""); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
 export const csv = (head, rows) => "﻿" + [head, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n");
 export const hexOk = (h) => /^#[0-9a-f]{6}$/i.test(String(h || ""));
+// "0f766e", "#0F766E" and "#0fe" all become "#0f766e" / "#00ffee"; anything else is null.
+export const normHex = (v) => { let x = String(v || "").trim().replace(/^#/, ""); if (/^[0-9a-f]{3}$/i.test(x)) x = x.split("").map((c) => c + c).join(""); return /^[0-9a-f]{6}$/i.test(x) ? "#" + x.toLowerCase() : null; };
 export function luminance(hex) {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
