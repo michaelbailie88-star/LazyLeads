@@ -27,10 +27,10 @@ export function isOwner(key) {
 }
 export const ownerConfigured = () => env("LAZYLEADS_KEY").length >= 12;
 
-// Plans. tier "free" = the trial (3 searches ever); "starter"/"pro" = paid (unlimited searches, monthly scan cap).
+// Plans. tier "free" = the trial (1 search ever); "starter"/"pro" = paid (unlimited searches, monthly scan cap).
 // Codes with no tier field are grandfathered ("legacy"): their own scan limit, unlimited searches.
 export const PLANS = { starter: { label: "Starter", scans: 50, priceCents: 1900, price: "$19/month" }, pro: { label: "Pro", scans: 300, priceCents: 4900, price: "$49/month" } };
-export const FREE_SEARCHES = 3, SEARCH_REPEAT_MS = 10 * 60 * 1000;
+export const FREE_SEARCHES = 1, SEARCH_REPEAT_MS = 10 * 60 * 1000;
 export const tierOf = (r) => (r && PLANS[r.tier] ? r.tier : r && r.tier === "free" ? "free" : "legacy");
 const limitOf = (r) => (PLANS[tierOf(r)] ? PLANS[tierOf(r)].scans : r.limit);
 export const searchInfo = (r) => ({ used: r.searches || 0, limit: tierOf(r) === "free" ? FREE_SEARCHES : null });

@@ -27,7 +27,7 @@ const store = {
 const S = {
   cred: store.get("cred", null), session: null,
   leads: store.get("leads", {}), enrich: store.get("enrich", {}), meta: store.get("meta", {}), ids: store.get("ids", []),
-  suppress: store.get("suppress", []), log: store.get("log", []), profile: store.get("profile", null), searches: store.get("searches", []), audit: store.get("audit", {}), auditState: {}, speedPolls: new Set(),
+  suppress: store.get("suppress", []), log: store.get("log", []), profile: store.get("profile", null), searches: store.get("searches", []), audit: store.get("audit", {}), teaser: store.get("teaser", null), auditState: {}, speedPolls: new Set(),
   scores: {}, scan: {}, queue: new Set(), view: "biz", open: null, tab: "overview", busy: false, stop: false, places: [], mail: null,
 };
 
@@ -97,7 +97,7 @@ const searchesLeft = () => { const q = S.session && S.session.search; return q &
 function drawScansLeft() {
   const p = $("scansLeft"); if (!S.session) { p.classList.add("hidden"); return; }
   const sl = searchesLeft();
-  p.classList.remove("hidden"); p.textContent = isOwnerRole() ? "Owner" : (sl != null ? `${sl} search${sl === 1 ? "" : "es"} · ` : "") + `${quotaLeft()} scans left`;
+  p.classList.remove("hidden"); p.textContent = isOwnerRole() ? "Owner" : (sl != null ? (sl > 0 ? `${sl} free search${sl === 1 ? "" : "es"}` : `Preview · ${quotaLeft()} scans`) : `${quotaLeft()} scans left`);
 }
 // ---------- plans: shown when a free user runs out of searches or scans
 const payUrl = (url, code) => url + (url.includes("?") ? "&" : "?") + "client_reference_id=" + encodeURIComponent(code);
@@ -108,12 +108,12 @@ function showUpgrade(reason) {
   const plans = Object.entries(planSet || {}).filter(([k]) => tier === "free" || (tier === "starter" && k === "pro"));
   if (tier === "pro" || (tier === "legacy")) { if (reason === "scans") toast("No scans left this month."); return; }
   const code = S.cred && S.cred.kind === "code" ? S.cred.value : "";
-  const why = reason === "scans" ? (tier === "starter" ? "You've used this month's scans." : "You've used your free scans this month.") : `You've used your ${S.session.freeSearches || 3} free searches.`;
+  const nl = lockedSet().size, why = reason === "locked" ? `${nl} more businesses are locked.` : reason === "scans" ? (tier === "starter" ? "You've used this month's scans." : "You've used your free scans this month.") : `You've used your free search.`;
   const cards = plans.map(([k, p]) => h("div", { class: "plan" + (k === "pro" ? " pro" : "") }, h("h3", {}, p.label), h("div", { class: "price" }, p.price, h("small", {}, " " + cur)),
     h("ul", {}, h("li", {}, "Unlimited searches"), h("li", {}, `${p.scans} site scans a month`), h("li", {}, "Scans tab, email composer and consent log")),
     h("a", { class: "btn primary", href: payUrl(p.url, code) }, `Get ${p.label}`)));
   box.className = "upgrade"; box.replaceChildren(h("h2", {}, why),
-    cards.length ? h("p", {}, "Pick a plan to keep going. Your saved businesses and scans stay exactly as they are.") : h("p", {}, "Paid plans open soon. Email ", link("mailto:" + SENDER.email, SENDER.email), " and we'll set you up."),
+    cards.length ? h("p", {}, reason === "locked" ? "Pick a plan and this same search opens up in full, right away. Nothing to redo." : "Pick a plan to keep going. Your saved businesses and scans stay exactly as they are.") : h("p", {}, "Paid plans open soon. Email ", link("mailto:" + SENDER.email, SENDER.email), " and we'll set you up."),
     h("div", { class: "plans" }, cards));
   box.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
@@ -137,7 +137,7 @@ async function searchGate() {
   try {
     const r = await fetch("/api/ll-search", { method: "POST", headers: headers(), body: JSON.stringify({ action: "check" }) });
     const j = await r.json().catch(() => ({}));
-    if (r.status === 402) { if (j.search) S.session.search = j.search; drawScansLeft(); say("You've used your free searches. Pick a plan below to keep searching.", true); showUpgrade("searches"); return false; }
+    if (r.status === 402) { if (j.search) S.session.search = j.search; drawScansLeft(); say("You've used your free search. Pick a plan below to keep searching.", true); showUpgrade("searches"); return false; }
     if (r.status === 401 || r.status === 403) { say(j.error || "Your access code isn't valid any more.", true); return false; }
   } catch { /* server unreachable: don't block the user over it */ }
   return true;
@@ -153,7 +153,7 @@ async function recordSearch(found, fp) {
     j = await r.json().catch(() => null); if (!r.ok) j = null;
   } catch { j = null; }
   if (j && j.search) S.session.search = j.search; else await refreshSession();
-  drawScansLeft(); renderList(); const sl = searchesLeft(); if (sl === 0) showUpgrade("searches");
+  drawScansLeft(); renderList(); const sl = searchesLeft(); if (lockedSet().size) showUpgrade("locked"); else if (sl === 0) showUpgrade("searches");
   if (sl == null) return "";
   const left = `${sl} search${sl === 1 ? "" : "es"} left`;
   if (!j) return ` ${left}.`;
@@ -170,8 +170,8 @@ async function checkSession(cred) {
 function showGate(msg) { $("main").classList.add("hidden"); $("gate").classList.remove("hidden"); S.session = null; drawScansLeft(); $("gateMsg").textContent = msg || ""; $("gateMsg").className = "msg" + (msg ? " err" : ""); }
 // Saved leads, scans, notes, do-not-contact list, consent log and profile belong to one account. Signing in as a
 // different account parks the previous account's data (kept, never deleted) and loads the new account's own.
-const ACCT_KEYS = ["leads", "enrich", "meta", "ids", "suppress", "log", "profile", "searches", "audit"];
-const ACCT_EMPTY = { leads: {}, enrich: {}, meta: {}, ids: [], suppress: [], log: [], profile: null, searches: [], audit: {} };
+const ACCT_KEYS = ["leads", "enrich", "meta", "ids", "suppress", "log", "profile", "searches", "audit", "teaser"];
+const ACCT_EMPTY = { leads: {}, enrich: {}, meta: {}, ids: [], suppress: [], log: [], profile: null, searches: [], audit: {}, teaser: null };
 const acctId = (cred) => { let x = 5381; const t = `${cred.kind}:${cred.value}`; for (let i = 0; i < t.length; i++) x = ((x * 33) ^ t.charCodeAt(i)) >>> 0; return "a" + x.toString(36); };
 const hasData = (o) => ACCT_KEYS.some((k) => { const v = o[k]; return v && (Array.isArray(v) ? v.length : Object.keys(v).length); });
 function swapAccount(cred, owner, resume) {
@@ -355,10 +355,28 @@ function drawNudge(n, plan, sc) {
 // ---------- list
 const emailsOf = (id) => { const l = S.leads[id], en = S.enrich[id]; return [...new Set([...(((en && en.emails) || []).map((e) => e.email)), l.email].filter(Boolean))]; };
 const phoneOf = (id) => { const l = S.leads[id], en = S.enrich[id]; return l.phone || (en && en.phones && en.phones[0] && en.phones[0].phone) || ""; };
+// ---------- free plan teaser: the one free search shows its best 35%; the rest stays locked until a plan is bought
+const TEASER = 0.35;
+const isFreeTier = () => !!S.session && !isOwnerRole() && S.session.tier === "free";
+const rankOrder = (a, b) => TIER_ORDER[S.scores[a].tier] - TIER_ORDER[S.scores[b].tier] || S.scores[b].total - S.scores[a].total;
+// The unlocked set is fixed when a result is first seen, so scanning or editing a business never shifts which ones are open.
+function teaserSet() {
+  const ranked = S.ids.filter((id) => S.leads[id] && S.scores[id]).sort(rankOrder);
+  if (!ranked.length) return new Set();
+  const sig = S.ids.length + ":" + S.ids[0] + ":" + S.ids[S.ids.length - 1];
+  if (S.teaser && S.teaser.sig === sig && S.teaser.ids) return new Set(S.teaser.ids);
+  const keep = ranked.slice(0, Math.max(1, Math.ceil(ranked.length * TEASER)));
+  for (const id of ranked) if (S.meta[id] || S.enrich[id]) keep.includes(id) || keep.push(id); // anything already worked on stays open
+  S.teaser = { sig, ids: keep }; store.set("teaser", S.teaser);
+  return new Set(keep);
+}
+const lockedSet = () => { if (!isFreeTier()) return new Set(); const open = teaserSet(); return new Set(S.ids.filter((id) => S.leads[id] && S.scores[id] && !open.has(id))); };
+const openIds = () => { const lk = lockedSet(); return lk.size ? S.ids.filter((id) => !lk.has(id)) : S.ids; };
 function visibleIds() {
+  const lk = lockedSet();
   const ti = $("fTier").value, st = $("fStatus").value, pf = $("fPresence").value, em = $("fEmail").checked, hide = $("fHide").checked;
   const rank = { hot: ["hot"], warm: ["hot", "warm"], cool: ["hot", "warm", "cool"] };
-  return S.ids.filter((id) => S.leads[id] && S.scores[id]).filter((id) => {
+  return S.ids.filter((id) => S.leads[id] && S.scores[id] && !lk.has(id)).filter((id) => {
     const s = S.scores[id], m = S.meta[id] || {};
     if (ti && !rank[ti].includes(s.tier)) return false;
     if (st && (m.status || "New") !== st) return false;
@@ -409,7 +427,7 @@ function renderScans() {
 }
 // Tally of everything in this search (not just what the filters show). Tap a group to filter to it.
 function drawTally() {
-  const box = $("tally"), all = S.ids.filter((id) => S.leads[id]).map((id) => presenceOf(S.leads[id], S.enrich[id])), t = tally(all), cur = $("fPresence").value;
+  const box = $("tally"), all = openIds().filter((id) => S.leads[id]).map((id) => presenceOf(S.leads[id], S.enrich[id])), t = tally(all), cur = $("fPresence").value;
   box.replaceChildren(); if (!all.length) return;
   const chip = (label, n, val) => h("button", { type: "button", class: "tchip" + (cur === val ? " on" : ""), "aria-pressed": String(cur === val), onclick: () => { $("fPresence").value = cur === val ? "" : val; renderList(); } }, label + " ", h("b", {}, n));
   box.append(chip("No website", t.nosite, "nosite"), chip("Social only", t.social, "social"), chip("Nothing online", t.none, "none"), chip("Has website", t.site, "site"),
@@ -418,7 +436,9 @@ function drawTally() {
 function renderList() {
   drawViews(); if (S.view === "scans") renderScans(); if (S.view === "pipe") renderPipeline();
   const ids = visibleIds(), box = $("list"); box.replaceChildren();
-  $("count").textContent = `${ids.length} shown of ${S.ids.length}`; drawTally();
+  const nLocked = lockedSet().size; $("count").textContent = nLocked ? `${ids.length} shown · ${nLocked} locked of ${S.ids.length}` : `${ids.length} shown of ${S.ids.length}`; drawTally();
+  if (nLocked) box.append(h("div", { class: "nudge locked" }, h("div", {}, h("b", {}, `Free preview: ${S.ids.length - nLocked} of ${S.ids.length} businesses`), ` (the best-scoring ones). ${nLocked} more are locked.`),
+    h("div", { class: "chips" }, h("button", { type: "button", class: "chip primary", onclick: () => showUpgrade("locked") }, `Unlock all ${S.ids.length}`))));
   for (const id of ids) {
     const l = S.leads[id], s = S.scores[id], m = S.meta[id] || {}, en = S.enrich[id], ems = emailsOf(id), ph = phoneOf(id);
     const soc = l.facebook || l.instagram || (en && en.socials && Object.keys(en.socials).length);
@@ -431,7 +451,7 @@ function renderList() {
           m.status && m.status !== "New" ? h("span", { class: "ic st" }, m.status) : null,
           m.social && m.social.facebook ? h("span", { class: "ic st" }, "Facebook sent") : null, m.social && m.social.instagram ? h("span", { class: "ic st" }, "Instagram sent") : null))));
   }
-  if (!ids.length) box.append(S.ids.length ? h("div", { class: "nudge" }, h("div", {}, `All ${S.ids.length} results are hidden by your filters.`), h("div", { class: "chips" }, h("button", { type: "button", class: "chip primary", onclick: resetFilters }, "Show all results"))) : h("p", { class: "fine" }, "Nothing matches these filters."));
+  if (!ids.length) box.append(openIds().length ? h("div", { class: "nudge" }, h("div", {}, `All ${openIds().length} results are hidden by your filters.`), h("div", { class: "chips" }, h("button", { type: "button", class: "chip primary", onclick: resetFilters }, "Show all results"))) : h("p", { class: "fine" }, "Nothing matches these filters."));
 }
 function resetFilters() { $("fTier").value = ""; $("fStatus").value = ""; $("fPresence").value = ""; $("fEmail").checked = false; $("fHide").checked = false; renderList(); }
 
@@ -1049,7 +1069,12 @@ function init() {
   $("btnLog").onclick = () => { if (!S.log.length) { toast("Nothing logged yet."); return; } download("lazyleads-consent-log.csv", csv(CONSENT_HEAD, S.log.map(consentRow))); };
   $("sheet").addEventListener("click", (e) => { if (e.target === $("sheet")) closeSheet(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("sheet").classList.contains("hidden")) closeSheet(); });
-  if (S.cred) enter(S.cred).catch((err) => showGate(/Failed to fetch|NetworkError/i.test(err.message) ? "Couldn't reach the server. Check your connection." : err.message));
+  const qs = new URLSearchParams(location.search), fromMail = (qs.get("code") || "").trim().toUpperCase();
+  if (/^LL-[A-Z0-9-]{4,24}$/.test(fromMail)) { // arrived from the invite email: fill the code in and sign in, then tidy the address bar
+    qs.delete("code"); history.replaceState(null, "", location.pathname + (qs.toString() ? "?" + qs : "") + location.hash);
+    $("gateIn").value = fromMail; $("gateMsg").textContent = "Checking…"; $("gateMsg").className = "msg";
+    enter({ kind: "code", value: fromMail }).catch((err) => showGate(String(err.message)));
+  } else if (S.cred) enter(S.cred).catch((err) => showGate(/Failed to fetch|NetworkError/i.test(err.message) ? "Couldn't reach the server. Check your connection." : err.message));
   else showGate();
 }
 init();

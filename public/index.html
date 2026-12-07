@@ -26,6 +26,7 @@
  .casl{background:var(--navy2);color:#fff;font-weight:600;border-radius:var(--r);padding:26px}
  .casl li{margin:.35em 0}.casl .fine{color:#FFF8E7;font-weight:600}.casl h2{color:var(--lime)}
  .access{max-width:520px}
+.openapp{display:flex;align-items:center;justify-content:center;width:100%;min-height:58px;font-size:1.15rem;margin:14px 0 6px;text-decoration:none}.openapp.hidden{display:none}.access .have{font-weight:800;text-decoration:underline}
  footer{padding:32px 0 48px;color:var(--muted);font-size:.85rem}
  @media(max-width:879px){.dark{background:url(/img/logo.jpg) center 56px/min(100%,520px) auto no-repeat,#1C2C19;min-height:0}.hero{padding-top:calc(min(100vw,520px) - 30px);padding-bottom:44px;gap:0}.hero h1{font-size:2.3rem}}
 body{background:#F5E8CB}
@@ -105,7 +106,8 @@ footer{color:#fff;text-shadow:0 1px 3px rgba(0,20,8,.9)}
     <button class="primary" type="submit">Request an invite</button>
     <p class="msg" id="m" role="status"></p>
    </form>
-   <p class="fine">Already have a code? <a href="/app/">Open LazyLeads</a></p>
+   <a id="openApp" class="btn lime openapp hidden" href="/app/">Open LazyLeads &rarr;</a>
+   <p class="fine">Already have a code? <a class="have" href="/app/">Open LazyLeads</a></p>
   </div>
  </section>
 </main>
@@ -123,7 +125,7 @@ footer{color:#fff;text-shadow:0 1px 3px rgba(0,20,8,.9)}
    .then(function(r){if(!r.ok)throw 0;
     return fetch("/api/ll-request",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(d)}).then(function(x){return x.json().catch(function(){return {};}).then(function(j){return {ok:x.ok,j:j,s:x.status};});}).catch(function(){return {ok:false,j:{},s:0};});})
    .then(function(r){
-    if(r.ok){f.reset();m.textContent="Thanks. Your invite code is on its way. Check your inbox, and your spam folder just in case.";}
+    if(r.ok){f.reset();m.textContent="Thanks. Your invite code is on its way. Check your inbox, and your spam folder just in case. When it arrives, tap Open LazyLeads in the email.";var o=document.getElementById("openApp");o.classList.remove("hidden");o.scrollIntoView({behavior:"smooth",block:"nearest"});}
     else if(r.s===400||r.s===429){m.textContent=(r.j&&r.j.error)||"Please check your details and try again.";m.className="msg err";}
     else{f.reset();m.textContent="Thanks. Your request is in and we'll email you an invite code.";}})
    .catch(function(){m.textContent="Couldn't send. Please try again.";m.className="msg err";});

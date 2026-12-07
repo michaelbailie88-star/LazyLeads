@@ -72,3 +72,9 @@ test("request: only POST, same-origin, JSON; email is HTML-escaped", async () =>
   const e = codeEmail({ name: '<img src=x onerror=1> Bob', code: "LL-AAAA-BBBB", appUrl: "https://a.example/app/" });
   assert.ok(!e.html.includes("<img")); assert.ok(e.subject.length < 60);
 });
+
+test("code email: big one-tap button links to the app with the code filled in", () => {
+  const e = codeEmail({ name: "Bob", code: "LL-AAAA-BBBB", appUrl: "https://a.example/app/" });
+  assert.match(e.html, /href="https:\/\/a\.example\/app\/\?code=LL-AAAA-BBBB"/);
+  assert.match(e.html, /Open LazyLeads/); assert.match(e.text, /\/app\/\?code=LL-AAAA-BBBB/);
+});
