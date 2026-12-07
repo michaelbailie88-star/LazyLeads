@@ -48,8 +48,9 @@ export const emptyProfile = () => ({
 export function ownerProfile() {
   const o = offerById("web");
   return { ...emptyProfile(), name: SENDER.name, business: SENDER.business, email: SENDER.email, phone: SENDER.phone, website: SENDER.site, address: SENDER.address,
-    tagline: "Websites, games and apps, built start to finish in Guelph, Ontario.", accent: "#0f766e", offerId: "web",
+    tagline: "Websites, games and apps that bring you customers. Built by one person, start to finish.", accent: "#0f766e", offerId: "web",
     pitch: "I build websites, games and apps on my own, start to finish, out of Guelph, Ontario.\n\nIf you'd like me to fix any of this, reply and I'll tell you what it would take. No pressure either way.",
+    bullets: "Websites: Starter $500 (1 to 3 pages), Business $1,250 (up to 6 pages), Site + Game $2,250 (up to 10 pages and a branded game)\nBranded games from $750, custom apps from $1,500\nReady in about 1 to 2 weeks, with a 50% deposit and the rest at launch\nYou review and request changes before anything goes live",
     work: LIVE_SITES.map((s) => ({ name: s.name, url: s.url, blurb: s.blurb || "" })), cases: CASE_STUDIES.map((c) => ({ name: c.name, url: c.url })) };
 }
 

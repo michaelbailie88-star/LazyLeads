@@ -192,7 +192,14 @@ async function enter(cred) {
   S.session = await checkSession(cred); S.cred = cred; store.set("cred", cred);
   swapAccount(cred, S.session.role === "owner", resume);
   $("gate").classList.add("hidden"); $("main").classList.remove("hidden"); drawScansLeft();
+  if (new URLSearchParams(location.search).get("fill") === "tlcc") { // one-tap: load The Lazy Creator Company details into this account's settings (address and the sending-rules confirmation stay yours)
+    const q = new URLSearchParams(location.search); q.delete("fill"); history.replaceState(null, "", location.pathname + (q.toString() ? "?" + q : ""));
+    const cur = S.profile || emptyProfile(), o = ownerProfile();
+    S.profile = { ...cur, ...o, address: cur.address || o.address, phone: cur.phone || o.phone, attested: cur.attested, attestedAt: cur.attestedAt };
+    store.set("profile", S.profile); S.filled = true;
+  }
   if (!S.profile) { S.profile = isOwnerRole() ? ownerProfile() : emptyProfile(); store.set("profile", S.profile); if (!isOwnerRole()) openSettings(true); }
+  if (S.filled) { S.filled = false; openSettings(true); toast("Details filled in. Add your address, then save."); }
   $("country").value = senderCountry(profile()); fillRegions(); $("country").dispatchEvent(new Event("change")); // the search starts in the country you send from
   const had = S.ids.length; S.ids = S.ids.filter((id) => S.leads[id]); // ids whose businesses were never saved can't be shown
   if (S.ids.length < had) { store.set("ids", S.ids); say(`${had - S.ids.length} saved results couldn't be restored (too big for this browser's storage). Search again, with a city or category, for a fresh list.`, true); }

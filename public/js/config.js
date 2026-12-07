@@ -6,7 +6,7 @@ export const SENDER = {
   business: "The Lazy Creator Company",
   email: "thelazycreatorco@gmail.com",
   site: "https://thelazycreatorcompany.com",
-  address: "", // <- REQUIRED: your business mailing address, e.g. "123 Example St, Guelph, ON N1H 0A0"
+  address: "83 Conroy Crescent, Guelph, ON", // business mailing address (CASL requires it in every email)
   phone: "",   // optional
 };
 
@@ -19,12 +19,14 @@ export const LIVE_SITES = [
   { name: "Creative Acoustics Ltd.", url: "https://creativeacousticsltd.netlify.app/", blurb: "A luthier's showcase site with real photography." },
   { name: "Wolfe Healings", url: "https://wolfehealings.netlify.app/", blurb: "A booking-focused site for a healing practice." },
   { name: "Double Treble Stitches", url: "https://doubletreblestitches.com/", blurb: "A handmade-goods shop." },
+  { name: "Mixed by Freddy", url: "https://mixedbyfreddy.netlify.app/", blurb: "A mixing and mastering site with playable mixes and a quote form." },
 ];
 export const CASE_STUDIES = [
   { name: "Staged Right Carpentry", url: "https://thelazycreatorcompany.com/work/staged-right-carpentry.html" },
   { name: "Creative Acoustics", url: "https://thelazycreatorcompany.com/work/creative-acoustics.html" },
   { name: "Wolfe Healings", url: "https://thelazycreatorcompany.com/work/wolfe-healings.html" },
   { name: "Double Treble Stitches", url: "https://thelazycreatorcompany.com/work/double-treble-stitches.html" },
+  { name: "Mixed by Freddy", url: "https://thelazycreatorcompany.com/work/mixed-by-freddy" },
   { name: "HindSited", url: "https://thelazycreatorcompany.com/work/hindsited.html" },
   { name: "OmniFlow AI", url: "https://thelazycreatorcompany.com/work/omniflow-ai.html" },
   { name: "This site (TLCC)", url: "https://thelazycreatorcompany.com/work/tlcc-site-build.html" },
