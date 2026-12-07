@@ -6,6 +6,7 @@ import { scoreLead, markMultiLocation, hostOf, TIER_ORDER, siteFindings, SCORE_W
 import { buildEmail, callScript, hindsitedLink } from "../js/email.js";
 import { composeOutreach, composeLinks, proofFromAudit } from "../js/email-composer.js";
 import { buildSocialMessage, assessSocial, NETWORKS } from "../js/social-message.js";
+import { buildMockup, mockupAvailable } from "../js/mockup.js";
 import { exportCsv as crmCsv, PRESETS as CSV_PRESETS } from "../js/crm-export.js";
 import { OFFERS, SWATCHES, emptyProfile, ownerProfile, profileProblems, effective, offerById } from "../js/profile.js";
 import { consentRecord, unsubscribeRecord, CONSENT_HEAD, consentRow, isSuppressed } from "../js/casl.js";
@@ -730,6 +731,7 @@ function tabOutreach(id, l, s, en, m) {
       h("div", { class: "actions" }, h("button", { type: "button", class: "primary", disabled: !a.allowed, onclick: () => openMail(id, e) }, "Write email"))));
   }
   out.push(dmSection(id, l, en, m));
+  if (mockupAvailable(l, en)) out.push(mockupSection(id, l, en));
   const eff = effectiveMode({ profile: profile(), lead: l }), pol = policyFor(eff.mode, profile());
   out.push(h("p", { class: "fine" }, `${eff.law} rules built in. ${eff.why} Only published addresses, address and opt-out line in every email. Up to ${pol.maxTouches} emails each, ${pol.gapsDays.join(", ")} days apart: that limit is LazyLeads' own policy, not the law's. You're responsible for what you send.`));
   const ph = phoneOf(id);
@@ -988,6 +990,21 @@ function dmSection(id, l, en, m) {
   return h("div", { class: "sh-sec" }, h("h3", {}, "Facebook and Instagram"), ...rows,
     !pres.fb && !pres.ig ? h("p", { class: "fine" }, "No page saved yet. Use the search buttons on the Contact tab and paste what you find.") : null,
     h("p", { class: "fine" }, "LazyLeads writes the message and opens their page. You paste and send it from your own account. Nothing is sent for you."));
+}
+// No website: a one-page sample site built only from what was found (see js/mockup.js). Preview it here or download it to attach or host.
+const mockShown = new Set();
+function mockupSection(id, l, en) {
+  const html = () => buildMockup({ lead: l, enrich: en, profile: profile() });
+  const kids = [h("h3", {}, "Website mockup"), h("p", { class: "fine" }, "A one-page sample site using only what's published about them. Anything not found is a marked placeholder. Show it, don't claim it's theirs.")];
+  const on = mockShown.has(id);
+  kids.push(h("div", { class: "actions" },
+    h("button", { type: "button", class: "primary", onclick: () => { if (mockShown.has(id)) mockShown.delete(id); else mockShown.add(id); drawSheet(); } }, on ? "Hide mockup" : "Preview mockup"),
+    h("button", { type: "button", onclick: () => {
+      const name = String(l.name || "business").replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 60) || "business";
+      download(name + " mockup.html", html(), "text/html");
+    } }, "Download .html")));
+  if (on) kids.push(h("iframe", { class: "prev mock", sandbox: "", title: "Website mockup preview", srcdoc: html() }));
+  return h("div", { class: "sh-sec" }, ...kids);
 }
 function openDm(id, network) { S.open = id; S.mail = { id, dm: network, personal: "", mode: "short", text: null }; openSheet(); drawDm(); }
 const dmBuild = (c) => buildSocialMessage({ lead: S.leads[c.id], enrich: S.enrich[c.id] || null, profile: profile(), network: c.dm, personalLine: c.personal, proof: proofFromAudit(S.audit[c.id] || null) });
