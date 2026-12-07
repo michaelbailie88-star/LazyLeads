@@ -21,7 +21,7 @@ const isEmailAddr = (s) => /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(String(s |
 const STATUSES = ["New", "Emailed", "Called", "Replied", "Meeting", "Won", "Not interested", "Unsubscribed"];
 const store = {
   get(k, d) { try { const v = localStorage.getItem("ll2_" + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-  set(k, v) { try { localStorage.setItem("ll2_" + k, JSON.stringify(v)); } catch { /* storage blocked or full */ } },
+  set(k, v) { try { localStorage.setItem("ll2_" + k, JSON.stringify(v)); return true; } catch { return false; /* storage blocked or full */ } },
   del(k) { try { localStorage.removeItem("ll2_" + k); } catch { /* ignore */ } },
 };
 const S = {
@@ -54,7 +54,25 @@ function download(name, text, type = "text/csv") {
 }
 
 // ---------- persistence
-const save = () => { store.set("leads", S.leads); store.set("enrich", S.enrich); store.set("meta", S.meta); store.set("ids", S.ids); store.set("suppress", S.suppress); store.set("log", S.log); store.set("audit", S.audit); };
+// The browser keeps only about 5 MB. A huge search used to fail to save the businesses while still saving their id list, so after a reload
+// "4011 found" showed "0 shown". Now the three are always written together; if they don't fit, the oldest searches' cache goes first,
+// then only the first results are kept (tagged leads and your notes always stay), and you are told once.
+function persistResults() {
+  const put = (ids) => {
+    const keep = new Set(ids); for (const id of Object.keys(S.leads)) if (S.meta[id] || S.enrich[id]) keep.add(id);
+    const L = {}, E = {}; for (const id of keep) { if (S.leads[id]) L[id] = S.leads[id]; if (S.enrich[id]) E[id] = S.enrich[id]; }
+    return store.set("leads", L) && store.set("enrich", E) && store.set("ids", ids);
+  };
+  if (put(S.ids)) return S.ids.length;
+  store.del("sc"); if (put(S.ids)) return S.ids.length;
+  for (const n of [1500, 800, 400, 150]) if (S.ids.length > n && put(S.ids.slice(0, n))) return n;
+  return 0;
+}
+const save = () => {
+  store.set("meta", S.meta); store.set("suppress", S.suppress); store.set("log", S.log); store.set("audit", S.audit);
+  const kept = persistResults();
+  if (kept < S.ids.length && S.keptWarned !== S.ids.length) { S.keptWarned = S.ids.length; toast(`Too many results to keep in this browser: ${kept} are saved. Add a city or category to go smaller.`); }
+};
 const isOwnerRole = () => S.session && S.session.role === "owner";
 const profile = () => S.profile || emptyProfile();
 const general = () => !offerById(profile().offerId).scan;
@@ -176,6 +194,8 @@ async function enter(cred) {
   $("gate").classList.add("hidden"); $("main").classList.remove("hidden"); drawScansLeft();
   if (!S.profile) { S.profile = isOwnerRole() ? ownerProfile() : emptyProfile(); store.set("profile", S.profile); if (!isOwnerRole()) openSettings(true); }
   $("country").value = senderCountry(profile()); fillRegions(); $("country").dispatchEvent(new Event("change")); // the search starts in the country you send from
+  const had = S.ids.length; S.ids = S.ids.filter((id) => S.leads[id]); // ids whose businesses were never saved can't be shown
+  if (S.ids.length < had) { store.set("ids", S.ids); say(`${had - S.ids.length} saved results couldn't be restored (too big for this browser's storage). Search again, with a city or category, for a fresh list.`, true); }
   rescoreAll(); if (S.ids.length) { $("results").classList.remove("hidden"); renderList(); }
   countPipe().catch(() => {});
   if (new URLSearchParams(location.search).get("paid")) pollPaid();
