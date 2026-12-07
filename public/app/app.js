@@ -1177,26 +1177,6 @@ function openSettings(first) {
     };
     draw();
   })();
-  // team seats (Pro): up to 3 teammates, each with their own code, all drawing on this account's scans
-  const tmBox = h("div", { class: "sh-sec hidden" });
-  (async () => {
-    const call = async (body) => { const r = await fetch("/api/ll-team", { method: "POST", headers: headers(), body: JSON.stringify(body) }).catch(() => null); const j = r ? await r.json().catch(() => ({})) : {}; return { ok: !!(r && r.ok), j }; };
-    const draw = async (note) => {
-      const { ok, j } = await call({ action: "list" });
-      if (!ok || (!j.eligible && !j.seat)) { tmBox.classList.add("hidden"); return; }
-      tmBox.classList.remove("hidden");
-      if (j.seat) { tmBox.replaceChildren(h("h3", {}, "Team"), h("p", { class: "fine" }, "You're on a team seat. Your searches and scans share the account owner's Pro plan.")); return; }
-      const msg = h("p", { class: "fine", "aria-live": "polite" }, note || "");
-      const rows = j.seats.map((x) => h("div", { class: "airow2" }, h("b", {}, x.label || "Teammate"), h("span", { class: "fine" }, x.code), 
-        h("button", { type: "button", class: "sm", onclick: async () => { const link = location.origin + "/app/?code=" + encodeURIComponent(x.code); try { await navigator.clipboard.writeText(link); msg.textContent = "Link copied. Send it to " + (x.label || "them") + "."; } catch { msg.textContent = "Copy blocked. Their code is " + x.code + "."; } } }, "Copy link"),
-        h("button", { type: "button", class: "sm danger", onclick: async () => { if (!confirm("Remove " + (x.label || "this seat") + "? Their code stops working right away.")) return; const r = await call({ action: "remove", code: x.code }); draw(r.ok ? "Removed." : (r.j.error || "Couldn't remove it.")); } }, "Remove")));
-      const name = h("input", { placeholder: "Teammate's first name", maxlength: "40", "aria-label": "Teammate name" });
-      const add = h("button", { type: "button", class: "sm primary", onclick: async () => { add.disabled = true; const r = await call({ action: "add", label: name.value }); add.disabled = false; draw(r.ok ? "Added. Copy their link and send it to them." : (r.j.error || "Couldn't add them.")); } }, "Add teammate");
-      tmBox.replaceChildren(h("h3", {}, "Team"), h("p", { class: "fine" }, `Give up to ${j.max} teammates their own code. They use your Pro plan and share your monthly scans. You can remove anyone at any time. (${j.seats.length} of ${j.max} used.)`),
-        ...rows, ...(j.seats.length < j.max ? [h("div", { class: "airow2" }, name, add)] : []), msg);
-    };
-    draw();
-  })();
   const aiKeys = keyStore(localStorage, acctKey());
   const aiNote = h("p", { class: "fine", "aria-live": "polite" });
   const aiRows = AI_IDS.map((pid) => {
@@ -1232,7 +1212,6 @@ function openSettings(first) {
       h("div", {}, h("h3", {}, "Live preview"), status, frameEl, h("p", { class: "fine" }, "Sample business shown. Real emails use what's found on each business's site."))),
       openBox, aiBox,
       wkBox,
-      tmBox,
       h("div", { class: "sh-sec" }, h("h3", {}, "Do not contact"), h("p", { class: "fine" }, "Anyone here is blocked from every email, now and later."), supp),
       h("div", { class: "actions" }, isOwnerRole() ? h("a", { class: "btn", href: "/admin/" }, "Admin") : null,
         h("button", { type: "button", onclick: () => { S.cred = null; store.del("cred"); closeSheet(); showGate(); } }, "Sign out"),

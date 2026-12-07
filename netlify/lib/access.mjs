@@ -37,7 +37,7 @@ export const searchInfo = (r) => ({ used: r.searches || 0, limit: tierOf(r) === 
 
 const view = (code, r, now = new Date()) => ({
   code, label: r.label || "", tier: tierOf(r), searches: r.searches || 0, limit: limitOf(r), used: r.month === monthKey(now) ? r.used : 0, month: monthKey(now),
-  revoked: !!r.revoked, parent: r.parent || null, expiresAt: r.expiresAt || null, createdAt: r.createdAt, lastUsed: r.lastUsed || null, firstSeenAt: r.firstSeenAt || null, lastSeenAt: r.lastSeenAt || null,
+  revoked: !!r.revoked, expiresAt: r.expiresAt || null, createdAt: r.createdAt, lastUsed: r.lastUsed || null, firstSeenAt: r.firstSeenAt || null, lastSeenAt: r.lastSeenAt || null,
   totalUsed: (r.totalUsed || 0), note: r.note || "", currency: r.currency || null,
 });
 
@@ -63,14 +63,8 @@ export async function authorize(req, now = new Date()) {
   if (!r) return { ok: false, status: 401, error: "That access code isn't valid." };
   if (r.revoked) return { ok: false, status: 403, error: "This access code has been paused." };
   if (r.expiresAt && new Date(r.expiresAt) < now) return { ok: false, status: 403, error: "This access code has expired." };
-  let eff = r;
-  if (r.parent) { // a team seat: it works only while its owner's code is live and on Pro, and it draws on the owner's monthly scans
-    const pr = await got.s.get(r.parent, { type: "json" }).catch(() => null);
-    if (!pr || pr.revoked || (pr.expiresAt && new Date(pr.expiresAt) < now) || tierOf(pr) !== "pro") return { ok: false, status: 403, error: "This team seat is paused. It needs its owner's Pro plan." };
-    eff = { ...r, tier: pr.tier, limit: pr.limit, used: pr.used, month: pr.month, currency: pr.currency };
-  }
-  const v = view(code, eff, now);
-  return { ok: true, role: "user", code, rec: eff, seat: !!r.parent, quota: { used: v.used, limit: v.limit, month: v.month }, label: r.label || "", tier: tierOf(eff), search: searchInfo(eff) };
+  const v = view(code, r, now);
+  return { ok: true, role: "user", code, rec: r, quota: { used: v.used, limit: v.limit, month: v.month }, label: r.label || "", tier: tierOf(r), search: searchInfo(r) };
 }
 export const quotaLeft = (a) => (a.role === "owner" ? Infinity : Math.max(0, a.quota.limit - a.quota.used));
 
@@ -81,16 +75,12 @@ export async function recordUse(auth, n = 1, now = new Date(), host = "") {
   const { s, r } = await readCode(auth.code);
   if (!r) return null;
   const mk = monthKey(now);
-  const pool = r.parent ? await s.get(r.parent, { type: "json" }).catch(() => null) : null; // a team seat's scans count against its owner's month
-  const q = pool || r;
-  if (q.month !== mk) { q.month = mk; q.used = 0; }
-  q.used += n; q.totalUsed = (q.totalUsed || 0) + n; q.lastUsed = now.toISOString();
-  if (q !== r) { r.totalUsed = (r.totalUsed || 0) + n; r.lastUsed = now.toISOString(); }
+  if (r.month !== mk) { r.month = mk; r.used = 0; }
+  r.used += n; r.totalUsed = (r.totalUsed || 0) + n; r.lastUsed = now.toISOString();
   const hk = hostKey(host);
   if (hk) r.scanned = [{ h: hk, at: now.toISOString() }, ...(Array.isArray(r.scanned) ? r.scanned : []).filter((x) => x && x.h !== hk)].slice(0, SCANNED_KEEP);
   await s.setJSON(auth.code, r);
-  if (q !== r) await s.setJSON(r.parent, q);
-  return { used: q.used, limit: limitOf(q), month: mk };
+  return { used: r.used, limit: limitOf(r), month: mk };
 }
 export const SCANNED_KEEP = 200, SCANNED_DAYS = 30;
 export const hostKey = (h) => String(h || "").trim().toLowerCase().replace(/\.$/, "").replace(/^www\./, "").slice(0, 120);
@@ -170,34 +160,6 @@ export async function peekCode(code) { // read-only: does this code exist and is
   if (!CODE_RE.test(code)) return null;
   const { r } = await readCode(code);
   return r ? { revoked: !!r.revoked, expired: !!(r.expiresAt && new Date(r.expiresAt) < new Date()) } : null;
-}
-// ---------- team seats (Pro): the owner of a Pro code can give up to SEATS_MAX teammates their own code. Seats share the owner's scan pool.
-export const SEATS_MAX = 3;
-export async function listSeats(parentCode) {
-  const { s, r } = await readCode(parentCode); if (!r) return [];
-  const out = [];
-  for (const c of Array.isArray(r.seats) ? r.seats : []) { const x = await s.get(c, { type: "json" }); if (x && x.parent === parentCode) out.push({ code: c, label: x.label || "", createdAt: x.createdAt, lastSeenAt: x.lastSeenAt || null, revoked: !!x.revoked }); }
-  return out;
-}
-export async function addSeat(parentCode, label, now = new Date()) {
-  const { s, r } = await readCode(parentCode);
-  if (!r || r.parent || tierOf(r) !== "pro") return { error: "Team seats come with the Pro plan.", status: 403 };
-  const seats = (Array.isArray(r.seats) ? r.seats : []);
-  if (seats.length >= SEATS_MAX) return { error: `A Pro plan has up to ${SEATS_MAX} team seats.`, status: 400 };
-  const name = String(label || "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 40);
-  if (!name) return { error: "Give the seat a name, like the teammate's first name.", status: 400 };
-  const c = await createCode({ label: name, limit: 0, expiresAt: r.expiresAt || null, note: "Team seat of " + parentCode }, now);
-  const seat = await s.get(c.code, { type: "json" }); seat.parent = parentCode; await s.setJSON(c.code, seat);
-  r.seats = [...seats, c.code]; await s.setJSON(parentCode, r);
-  return { seat: { code: c.code, label: name, createdAt: seat.createdAt, lastSeenAt: null, revoked: false } };
-}
-export async function removeSeat(parentCode, code) {
-  code = normCode(code);
-  const { s, r } = await readCode(parentCode); if (!r || !(r.seats || []).includes(code)) return false;
-  const x = await s.get(code, { type: "json" });
-  if (x && x.parent === parentCode) await s.delete(code);
-  r.seats = r.seats.filter((c) => c !== code); await s.setJSON(parentCode, r);
-  return true;
 }
 // Is this code still usable, and on which plan? (read-only; used by the weekly email job)
 export async function accountStatus(code) {
