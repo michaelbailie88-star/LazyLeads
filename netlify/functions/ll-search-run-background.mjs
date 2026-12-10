@@ -1,7 +1,7 @@
 // Background worker for the free plan's one search (a "-background" function: answers 202 at once, runs for minutes).
 // The browser polls /api/ll-search-status for progress and the result. Paid and owner accounts search in the browser as before.
 import { authorize, searchAllowed, recordSearch } from "../lib/access.mjs";
-import { cleanRequest, runSearch, splitOpen, jobStore, jobKey } from "../lib/searchjob.mjs";
+import { cleanRequest, runSearch, freeScopeOk, jobStore, jobKey } from "../lib/searchjob.mjs";
 
 export default async (req) => {
   if (req.method !== "POST") return new Response("", { status: 405 });
@@ -15,15 +15,15 @@ export default async (req) => {
   if (!searchAllowed(auth)) { await fail("You've used your free search.", "denied"); return new Response("", { status: 202 }); }
   const r = cleanRequest(b);
   if (!r) { await fail("That search wasn't understood. Try again."); return new Response("", { status: 202 }); }
+  if (!freeScopeOk(r)) { await fail("The free search covers the city only. Searching 10, 25 or 50 km around, or a whole province or country, needs a plan. Nothing was counted.", "gated"); return new Response("", { status: 202 }); }
   if (prev && prev.status === "running" && Date.now() - new Date(prev.updatedAt) < 150000) return new Response("", { status: 202 }); // already running
   const startedAt = now(); let last = 0;
   await s.setJSON(key, { status: "running", found: 0, startedAt, updatedAt: startedAt, fp: r.fp });
   try {
     const out = await runSearch(r, { onProgress: (n) => { if (Date.now() - last > 3000) { last = Date.now(); s.setJSON(key, { status: "running", found: n, startedAt, updatedAt: now(), fp: r.fp }).catch(() => {}); } } });
-    const { open, locked } = splitOpen(out.leads);
     if (out.leads.length) await recordSearch(auth, r.fp, new Date()).catch(() => {}); // only a search that found something counts
     await s.setJSON(key, { status: "done", startedAt, updatedAt: now(), fp: r.fp, partial: out.partial, backup: out.backup, label: r.place.label, total: out.leads.length,
-      openIds: open.map((l) => l.id), leads: Object.fromEntries([...open, ...locked].map((l) => [l.id, l])), counted: out.leads.length > 0 });
+      openIds: out.leads.map((l) => l.id), leads: Object.fromEntries(out.leads.map((l) => [l.id, l])), counted: out.leads.length > 0 });
   } catch { await fail("The map servers didn't answer. Nothing was counted. Try again in a few minutes."); }
   return new Response("", { status: 202 });
 };

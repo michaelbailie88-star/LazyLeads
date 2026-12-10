@@ -1,10 +1,9 @@
-// Server-side search for the free plan. The server runs the map search, ranks it, and keeps the businesses a free
-// account hasn't unlocked on the server: only the open share (OPEN_SHARE) ever reaches the browser. Paid plans unlock the rest.
+// Server-side search for the free plan. The server runs the map search for the one free search, which covers the city only
+// (10, 25 and 50 km around, and province or country searches, need a plan). The whole city list goes to the free account.
 import { overpassTiled, nominatimFallback, fetchTowns, bigTowns, parseElements } from "../../public/js/osm.js";
-import { markMultiLocation, scoreLead, TIER_ORDER } from "../../public/js/score.js";
+import { markMultiLocation } from "../../public/js/score.js";
 import { categoryById } from "../../public/js/categories.js";
 
-export const OPEN_SHARE = 0.65;
 const UA = "LazyLeads/1.0 (+https://lazyleads.net; thelazycreatorco@gmail.com)";
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
@@ -36,13 +35,8 @@ export function cleanRequest(b) {
 }
 export const limitSec = (wide, sc) => (wide ? 90 : sc === "city" || +sc <= 10 ? 45 : 75);
 
-const rankKey = (l) => { const s = scoreLead(l, null, { now: new Date(), meta: {}, dnc: new Set(), general: false }); return { t: TIER_ORDER[s.tier] ?? 9, n: s.total }; };
-// Best-scoring share first; always at least one business open when anything was found.
-export function splitOpen(leads, share = OPEN_SHARE) {
-  const ranked = leads.map((l) => ({ l, k: rankKey(l) })).sort((a, b) => a.k.t - b.k.t || b.k.n - a.k.n).map((x) => x.l);
-  const n = ranked.length ? Math.max(1, Math.ceil(ranked.length * share)) : 0;
-  return { open: ranked.slice(0, n), locked: ranked.slice(n) };
-}
+// The free search is the city only: no radius around it, and no province or country search.
+export const freeScopeOk = (r) => !!r && !r.wide && r.scope.mode === "area";
 
 export async function runSearch(req, { fetcher = fetch, onProgress } = {}) {
   const f = (u, o = {}) => fetcher(u, { ...o, headers: { "user-agent": UA, ...(o.headers || {}) } });

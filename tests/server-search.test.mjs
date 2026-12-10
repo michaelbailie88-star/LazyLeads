@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import runHandler from "../netlify/functions/ll-search-run-background.mjs";
 import statusHandler from "../netlify/functions/ll-search-status.mjs";
 import { __setStore, createCode, setTier } from "../netlify/lib/access.mjs";
-import { __setJobStore, cleanRequest, splitOpen } from "../netlify/lib/searchjob.mjs";
+import { __setJobStore, cleanRequest, freeScopeOk } from "../netlify/lib/searchjob.mjs";
 
 class FakeStore { constructor() { this.m = new Map(); }
   async get(k) { const v = this.m.get(k); return v ? JSON.parse(v) : null; }
@@ -11,7 +11,7 @@ class FakeStore { constructor() { this.m = new Map(); }
   async delete(k) { this.m.delete(k); }
   async list() { return { blobs: [...this.m.keys()].map((key) => ({ key })) }; } }
 const post = (fn, code, body) => fn(new Request("http://x/api/x", { method: "POST", headers: { "content-type": "application/json", "x-ll-code": code }, body: JSON.stringify(body || {}) }));
-const REQ = { place: { label: "Guelph, ON", lat: 43.54, lon: -80.25, province: "ON", country: "ca", osmType: "relation", osmId: 1, bbox: null, area: null }, plan: { cats: ["plumber"], terms: [], broad: false, label: "Plumbers" }, wide: false, sc: "10", fp: "g|plumber" };
+const REQ = { place: { label: "Guelph, ON", lat: 43.54, lon: -80.25, province: "ON", country: "ca", osmType: "relation", osmId: 1, bbox: null, area: null }, plan: { cats: ["plumber"], terms: [], broad: false, label: "Plumbers" }, wide: false, sc: "city", fp: "g|plumber" };
 const els = Array.from({ length: 20 }, (_, i) => ({ type: "node", id: 1000 + i, lat: 43.54 + i * 0.001, lon: -80.25, tags: { name: `Plumber ${i} Services`, craft: "plumber", ...(i % 2 ? { website: `https://p${i}.example.com`, phone: "519-555-01" + String(i).padStart(2, "0") } : {}) } }));
 const realFetch = globalThis.fetch;
 const mapUp = () => { globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ elements: els }) }); };
@@ -24,20 +24,36 @@ test("cleanRequest keeps plain values only and rejects junk", () => {
   assert.deepEqual(r.plan.cats, ["plumber"]); assert.equal(r.scope.radiusKm, 60);
   assert.equal(cleanRequest({ ...REQ, plan: { cats: [], terms: [], broad: false } }), null);
 });
-test("splitOpen: best 65%, rounded up, at least one", () => {
-  const mk = (n) => Array.from({ length: n }, (_, i) => ({ id: "n" + i, name: "B" + i, catId: "plumber", website: "", lat: 1, lon: 1 }));
-  assert.equal(splitOpen(mk(20)).open.length, 13); assert.equal(splitOpen(mk(1)).open.length, 1); assert.equal(splitOpen(mk(0)).open.length, 0);
+test("freeScopeOk: the free search is the city only", () => {
+  assert.equal(freeScopeOk(cleanRequest(REQ)), true);
+  for (const sc of ["10", "25", "50"]) assert.equal(freeScopeOk(cleanRequest({ ...REQ, sc })), false, sc + " km is a plan feature");
+  assert.equal(freeScopeOk(cleanRequest({ ...REQ, wide: true })), false, "a province or country search is a plan feature");
+  assert.equal(freeScopeOk(null), false);
 });
-test("free account: server search returns only the open share; the locked businesses never leave the server", async () => {
+test("free account: the city search comes back in full, nothing is held back", async () => {
   const c = await setup(); mapUp();
   try {
     assert.equal((await post(runHandler, c, REQ)).status, 202);
     const j = await (await post(statusHandler, c, { action: "get" })).json();
-    assert.equal(j.status, "done"); assert.equal(j.total, 20); assert.equal(j.leads.length, 13); assert.equal(j.locked, 7);
-    assert.equal(new Set(j.leads.map((l) => l.id)).size, 13);
-    const raw = JSON.stringify(j); for (const l of els.slice(0, 20)) if (!j.leads.some((x) => x.id.endsWith(String(l.id)))) assert.ok(!raw.includes(l.tags.name + '"'), "locked business leaked: " + l.tags.name);
+    assert.equal(j.status, "done"); assert.equal(j.total, 20); assert.equal(j.leads.length, 20); assert.equal(j.locked, 0);
+    assert.equal(new Set(j.leads.map((l) => l.id)).size, 20);
     const sneaky = await post(statusHandler, c, { action: "unlock" }); assert.equal(sneaky.status, 402);
     const info = await (await post((r) => import("../netlify/functions/ll-session.mjs").then((m) => m.default(r)), c, {})).json(); assert.equal(info.search.used, 1);
+  } finally { globalThis.fetch = realFetch; }
+});
+test("free account: a radius or a province/country search is refused and never counted; the city search still works afterwards", async () => {
+  const c = await setup(); mapUp();
+  try {
+    for (const bad of [{ ...REQ, sc: "10", fp: "r10" }, { ...REQ, sc: "25", fp: "r25" }, { ...REQ, sc: "50", fp: "r50" }, { ...REQ, wide: true, fp: "wide" }]) {
+      assert.equal((await post(runHandler, c, bad)).status, 202);
+      const j = await (await post(statusHandler, c, { action: "get" })).json();
+      assert.equal(j.status, "gated"); assert.match(j.error, /city only/); assert.equal(j.leads, undefined);
+      const info = await (await post((r) => import("../netlify/functions/ll-session.mjs").then((m) => m.default(r)), c, {})).json(); assert.equal(info.search.used, 0);
+    }
+    await post(runHandler, c, REQ);
+    const ok = await (await post(statusHandler, c, { action: "get" })).json(); assert.equal(ok.status, "done"); assert.equal(ok.leads.length, 20);
+    await post(runHandler, c, { ...REQ, sc: "50", fp: "after" }); // a refused radius never wipes the counted city result
+    assert.equal((await (await post(statusHandler, c, { action: "get" })).json()).total, 20);
   } finally { globalThis.fetch = realFetch; }
 });
 test("after paying, the same search unlocks in full; a second free search is refused", async () => {

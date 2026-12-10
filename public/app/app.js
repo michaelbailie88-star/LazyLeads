@@ -29,7 +29,7 @@ const store = {
 const S = {
   cred: store.get("cred", null), session: null,
   leads: store.get("leads", {}), enrich: store.get("enrich", {}), meta: store.get("meta", {}), ids: store.get("ids", []),
-  suppress: store.get("suppress", []), log: store.get("log", []), profile: store.get("profile", null), searches: store.get("searches", []), audit: store.get("audit", {}), teaser: store.get("teaser", null), slock: store.get("slock", null), auditState: {}, speedPolls: new Set(),
+  suppress: store.get("suppress", []), log: store.get("log", []), profile: store.get("profile", null), searches: store.get("searches", []), audit: store.get("audit", {}), slock: store.get("slock", null), auditState: {}, speedPolls: new Set(),
   scores: {}, scan: {}, queue: new Set(), view: "biz", open: null, tab: "overview", busy: false, stop: false, places: [], mail: null,
 };
 
@@ -99,7 +99,8 @@ const searchesLeft = () => { const q = S.session && S.session.search; return q &
 function drawScansLeft() {
   const p = $("scansLeft"); if (!S.session) { p.classList.add("hidden"); return; }
   const sl = searchesLeft();
-  p.classList.remove("hidden"); p.textContent = isOwnerRole() ? "Owner" : (sl != null ? (sl > 0 ? `${sl} free search${sl === 1 ? "" : "es"}` : "Free preview") : `${quotaLeft()} scans left`);
+  syncForm(); drawWideNote(); // the free plan's city-only limit shows in the search form
+  p.classList.remove("hidden"); p.textContent = isOwnerRole() ? "Owner" : (sl != null ? (sl > 0 ? `${sl} free search${sl === 1 ? "" : "es"}` : "Free search used") : `${quotaLeft()} scans left`);
 }
 // ---------- plans: shown when a free user runs out of searches or scans
 const payUrl = (url, code) => url + (url.includes("?") ? "&" : "?") + "client_reference_id=" + encodeURIComponent(code);
@@ -110,12 +111,12 @@ function showUpgrade(reason) {
   const plans = Object.entries(planSet || {}).filter(([k]) => tier === "free" || (tier === "starter" && k === "pro"));
   if (tier === "pro" || (tier === "legacy")) { if (reason === "scans") toast("No scans left this month."); return; }
   const code = S.cred && S.cred.kind === "code" ? S.cred.value : "";
-  const nl = lockedN(), why = reason === "locked" ? `${nl} more businesses are locked.` : reason === "scans" ? (tier === "starter" ? "You've used this month's scans." : "You've used your free scans this month.") : `You've used your free search.`;
+  const nl = lockedN(), why = reason === "widen" ? "Your city is just the start." : reason === "locked" ? `${nl} more businesses are locked.` : reason === "scans" ? (tier === "starter" ? "You've used this month's scans." : "You've used your free scans this month.") : `You've used your free search.`;
   const cards = plans.map(([k, p]) => h("div", { class: "plan" + (k === "pro" ? " pro" : "") }, h("h3", {}, p.label), h("div", { class: "price" }, p.price, h("small", {}, " " + cur)),
-    h("ul", {}, h("li", {}, "Unlimited searches"), h("li", {}, `${p.scans} site scans a month`), h("li", {}, "Scans tab, email composer and consent log")),
+    h("ul", {}, h("li", {}, "Unlimited searches"), h("li", {}, "10, 25 and 50 km reach: thousands of leads"), h("li", {}, `${p.scans} site scans a month`), h("li", {}, "Scans tab, email composer and consent log")),
     h("a", { class: "btn primary", href: payUrl(p.url, code) }, `Get ${p.label}`)));
   box.className = "upgrade"; box.replaceChildren(h("h2", {}, why),
-    cards.length ? h("p", {}, reason === "locked" ? "Pick a plan and this same search opens up in full, right away. Nothing to redo." : "Pick a plan to keep going. Your saved businesses and scans stay exactly as they are.") : h("p", {}, "Paid plans open soon. Email ", link("mailto:" + SENDER.email, SENDER.email), " and we'll set you up."),
+    cards.length ? h("p", {}, reason === "widen" ? "Your free search covers the city itself: hundreds of local businesses. Go 10, 25 or 50 km around and a single search reaches thousands of leads. Pick a plan to widen your reach." : reason === "locked" ? "Pick a plan and this same search opens up in full, right away. Nothing to redo." : "Pick a plan to keep going. Your saved businesses and scans stay exactly as they are.") : h("p", {}, "Paid plans open soon. Email ", link("mailto:" + SENDER.email, SENDER.email), " and we'll set you up."),
     h("div", { class: "plans" }, cards));
   box.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
@@ -174,8 +175,8 @@ async function checkSession(cred) {
 function showGate(msg) { $("btnWork").classList.add("hidden"); closeWork(true); $("main").classList.add("hidden"); $("gate").classList.remove("hidden"); S.session = null; drawScansLeft(); $("gateMsg").textContent = msg || ""; $("gateMsg").className = "msg" + (msg ? " err" : ""); }
 // Saved leads, scans, notes, do-not-contact list, consent log and profile belong to one account. Signing in as a
 // different account parks the previous account's data (kept, never deleted) and loads the new account's own.
-const ACCT_KEYS = ["leads", "enrich", "meta", "ids", "suppress", "log", "profile", "searches", "audit", "teaser", "slock"];
-const ACCT_EMPTY = { leads: {}, enrich: {}, meta: {}, ids: [], suppress: [], log: [], profile: null, searches: [], audit: {}, teaser: null, slock: null };
+const ACCT_KEYS = ["leads", "enrich", "meta", "ids", "suppress", "log", "profile", "searches", "audit", "slock"];
+const ACCT_EMPTY = { leads: {}, enrich: {}, meta: {}, ids: [], suppress: [], log: [], profile: null, searches: [], audit: {}, slock: null };
 const acctId = (cred) => { let x = 5381; const t = `${cred.kind}:${cred.value}`; for (let i = 0; i < t.length; i++) x = ((x * 33) ^ t.charCodeAt(i)) >>> 0; return "a" + x.toString(36); };
 const hasData = (o) => ACCT_KEYS.some((k) => { const v = o[k]; return v && (Array.isArray(v) ? v.length : Object.keys(v).length); });
 function swapAccount(cred, owner, resume) {
@@ -241,12 +242,24 @@ function inputs() {
   const where = $("where").value.trim(), text = $("keyword").value.trim();
   return { country: $("country").value || "ca", where, province: where ? "" : $("province").value, wide: !where, sc: where ? $("scope").value : "city", text, catId: text ? "" : $("category").value };
 }
+// Free plan: the one free search covers the city only. The wider distances stay in the list, locked, so people can see what a plan adds.
+function applyFreeGate() {
+  const sel = $("scope"), free = isFreeTier();
+  for (const o of sel.options) {
+    if (o.value === "city") continue;
+    if (!o.dataset.label) o.dataset.label = o.textContent;
+    o.disabled = free; o.textContent = free ? "🔒 " + o.dataset.label + " (plan)" : o.dataset.label;
+  }
+  if (free && sel.value !== "city") sel.value = "city";
+}
 function syncForm() {
+  applyFreeGate();
   const where = $("where").value.trim(), text = $("keyword").value.trim();
   $("province").disabled = !!where; $("scope").disabled = !where; $("category").disabled = !!text;
   const parts = [];
   const rw = countryOf($("country").value).regionWord;
-  if (where) parts.push(`The ${rw} comes from the place you typed, so it doesn't change the search.`);
+  if (isFreeTier()) parts.push(where ? "Your free search covers this city: hundreds of local businesses. 10, 25 and 50 km around reach thousands, and open up with a plan." : "Type a city to use your free search. It covers one city: hundreds of local businesses. 10, 25 and 50 km around reach thousands, with a plan.");
+  else if (where) parts.push(`The ${rw} comes from the place you typed, so it doesn't change the search.`);
   else parts.push(`No city typed, so the distance doesn't apply: this searches the whole ${$("province").value ? rw : "country"}.`);
   if (text) parts.push("You typed what to look for, so the business type list is ignored.");
   $("formHint").textContent = parts.join(" ");
@@ -274,6 +287,7 @@ const limitSec = (wide, sc) => (wide ? 90 : sc === "city" || +sc <= 10 ? 45 : 75
 function drawWideNote() {
   const n = $("wideNote"), { wide, province: pv, country } = inputs(), cn = countryOf(country);
   if (!wide) { n.classList.add("hidden"); return; }
+  if (isFreeTier()) { n.textContent = "Type a city: your free search covers one city. A whole province or country opens up with a plan."; n.classList.remove("hidden"); return; }
   n.textContent = `No city typed, so this searches ${pv ? regionName(pv, country) : cn.wide.label}. The free map servers can't finish a whole ${pv ? "province" : "country"}: you'll get a partial list, and the search stops by itself after ${limitSec(true)} seconds. Add a city or pick a category for a fuller list.`;
   n.classList.remove("hidden");
 }
@@ -296,6 +310,7 @@ async function runSearch(placeIdx = 0) {
   syncForm(); const { country, where, province, wide, sc, text, catId } = inputs();
   if (!(await searchGate())) return;
   const plan = resolve({ text, catId });
+  if (isFreeTier() && (wide || sc !== "city")) { say(wide ? "Type a city: your free search covers one city. A whole province or country needs a plan." : "Your free search covers the city only. 10, 25 and 50 km around need a plan.", true); showUpgrade("widen"); return; }
   if (isFreeTier()) return runServerSearch({ placeIdx, country, where, province, wide, sc, plan });
   const scope = sc === "city" ? { mode: "area" } : { mode: "around", radiusKm: +sc };
   S.busy = true; $("btnSearch").disabled = true; $("placePick").classList.add("hidden"); $("nudge").classList.add("hidden");
@@ -377,12 +392,13 @@ async function runServerSearch({ placeIdx, country, where, province, wide, sc, p
     }
     if (!j || j.status === "none" || j.status === "running") { say("The search is taking too long. Nothing was counted. Try again in a minute.", true); return; }
     if (j.status === "denied") { say("You've used your free search. Pick a plan below to keep searching.", true); await refreshSession(); showUpgrade("searches"); return; }
+    if (j.status === "gated") { say(j.error || "Your free search covers the city only. Nothing was counted.", true); showUpgrade("widen"); return; }
     if (j.status === "error") { say(j.error || "The search didn't finish. Nothing was counted.", true); return; }
     for (const l of j.leads) { const old = S.leads[l.id]; S.leads[l.id] = old ? { ...l, ...Object.fromEntries(Object.entries(old).filter(([, v]) => v)) } : l; }
     S.ids = j.leads.map((l) => l.id); S.slock = { n: j.locked || 0, srv: true }; store.set("slock", S.slock);
     rescoreAll(); $("results").classList.remove("hidden"); save(); await refreshSession(); renderList(); drawModeNote(place);
-    say(j.total ? `${j.total} businesses found${sc === "city" ? " in" : " around"} ${place.label}. Your free preview shows the best ${j.leads.length}; ${j.locked} more unlock with a plan.${j.partial ? " Partial list: the map servers were slow." : ""}` : `Nothing found around ${place.label}, so this search wasn't counted.`);
-    if (!j.total) drawNudge(0, plan, sc); else showUpgrade("locked");
+    say(j.total ? `${j.total} businesses found in ${place.label}. That's your whole free city search.${j.locked ? ` ${j.locked} more unlock with a plan.` : ""}${j.partial ? " Partial list: the map servers were slow." : ""}` : `Nothing found around ${place.label}, so this search wasn't counted.`);
+    if (!j.total) drawNudge(0, plan, sc); else showUpgrade(j.locked ? "locked" : "widen");
   } catch (e) { say(String((e && e.message) || e), true); }
   finally { S.busy = false; $("btnSearch").disabled = false; $("msg").style.minHeight = ""; }
 }
@@ -400,7 +416,8 @@ async function unlockServer() {
 function drawNudge(n, plan, sc) {
   const box = $("nudge"); if (n >= 25) { box.classList.add("hidden"); return; }
   const chips = [];
-  if (sc === "city") chips.push(h("button", { type: "button", class: "chip", onclick: () => { $("scope").value = "25"; runSearch(0); } }, "Widen to 25 km around"));
+  if (isFreeTier()) { /* the free search is the city only, so no widening chips */ }
+  else if (sc === "city") chips.push(h("button", { type: "button", class: "chip", onclick: () => { $("scope").value = "25"; runSearch(0); } }, "Widen to 25 km around"));
   else if (sc !== "50") chips.push(h("button", { type: "button", class: "chip", onclick: () => { $("scope").value = "50"; runSearch(0); } }, "Widen to 50 km around"));
   if (!plan.broad) chips.push(h("button", { type: "button", class: "chip", onclick: () => { $("category").value = ""; $("keyword").value = "small business"; $("keyword").dispatchEvent(new Event("input")); runSearch(0); } }, "Show all kinds of businesses"));
   for (const id of related(plan.cats).slice(0, 3)) chips.push(h("button", { type: "button", class: "chip", onclick: () => { $("category").value = id; $("keyword").value = ""; $("keyword").dispatchEvent(new Event("input")); runSearch(0); } }, categoryById(id).label));
@@ -410,30 +427,15 @@ function drawNudge(n, plan, sc) {
 // ---------- list
 const emailsOf = (id) => { const l = S.leads[id], en = S.enrich[id]; return [...new Set([...(((en && en.emails) || []).map((e) => e.email)), l.email].filter(Boolean))]; };
 const phoneOf = (id) => { const l = S.leads[id], en = S.enrich[id]; return l.phone || (en && en.phones && en.phones[0] && en.phones[0].phone) || ""; };
-// ---------- free plan teaser: the one free search shows its best 65%; the rest stays locked until a plan is bought
-const TEASER = 0.65;
+// ---------- free plan: one free search, the city only, shown in full. (Businesses a server-held older search still has locked stay locked until a plan is bought.)
 const isFreeTier = () => !!S.session && !isOwnerRole() && S.session.tier === "free";
-const rankOrder = (a, b) => TIER_ORDER[S.scores[a].tier] - TIER_ORDER[S.scores[b].tier] || S.scores[b].total - S.scores[a].total;
-// The unlocked set is fixed when a result is first seen, so scanning or editing a business never shifts which ones are open.
-function teaserSet() {
-  const ranked = S.ids.filter((id) => S.leads[id] && S.scores[id]).sort(rankOrder);
-  if (!ranked.length) return new Set();
-  const sig = S.ids.length + ":" + S.ids[0] + ":" + S.ids[S.ids.length - 1];
-  if (S.teaser && S.teaser.sig === sig && S.teaser.ids) return new Set(S.teaser.ids);
-  const keep = ranked.slice(0, Math.max(1, Math.ceil(ranked.length * TEASER)));
-  for (const id of ranked) if (S.meta[id] || S.enrich[id]) keep.includes(id) || keep.push(id); // anything already worked on stays open
-  S.teaser = { sig, ids: keep }; store.set("teaser", S.teaser);
-  return new Set(keep);
-}
-const lockedSet = () => { if (!isFreeTier() || (S.slock && S.slock.srv)) return new Set(); const open = teaserSet(); return new Set(S.ids.filter((id) => S.leads[id] && S.scores[id] && !open.has(id))); };
 const serverLocked = () => (isFreeTier() && S.slock && S.slock.srv ? S.slock.n || 0 : 0); // businesses the server is holding back
-const lockedN = () => lockedSet().size + serverLocked();
-const openIds = () => { const lk = lockedSet(); return lk.size ? S.ids.filter((id) => !lk.has(id)) : S.ids; };
+const lockedN = () => serverLocked();
+const openIds = () => S.ids;
 function visibleIds() {
-  const lk = lockedSet();
   const ti = $("fTier").value, st = $("fStatus").value, pf = $("fPresence").value, em = $("fEmail").checked, hide = $("fHide").checked;
   const rank = { hot: ["hot"], warm: ["hot", "warm"], cool: ["hot", "warm", "cool"] };
-  return S.ids.filter((id) => S.leads[id] && S.scores[id] && !lk.has(id)).filter((id) => {
+  return S.ids.filter((id) => S.leads[id] && S.scores[id]).filter((id) => {
     const s = S.scores[id], m = S.meta[id] || {};
     if (ti && !rank[ti].includes(s.tier)) return false;
     if (st && (m.status || "New") !== st) return false;
