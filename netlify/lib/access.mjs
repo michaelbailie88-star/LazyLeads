@@ -27,13 +27,30 @@ export function isOwner(key) {
 }
 export const ownerConfigured = () => env("LAZYLEADS_KEY").length >= 12;
 
-// Plans. tier "free" = the trial (1 search ever); "starter"/"pro" = paid (unlimited searches, monthly scan cap).
+// Plans. tier "free" = the trial (1 search ever, the city only); "starter"/"pro" = paid: a monthly pool of searches for each
+// distance (city, 10, 25 and 50 km; a province or country search draws from the 50 km pool) plus a monthly scan cap.
 // Codes with no tier field are grandfathered ("legacy"): their own scan limit, unlimited searches.
-export const PLANS = { starter: { label: "Starter", scans: 50, priceCents: 1900, price: "$19/month" }, pro: { label: "Pro", scans: 300, priceCents: 4900, price: "$49/month" } };
+export const SCOPES = ["city", "10", "25", "50"];
+export const PLANS = {
+  starter: { label: "Starter", scans: 50, pools: { city: 20, "10": 15, "25": 10, "50": 5 }, priceCents: 1900, price: "$19/month" },
+  pro: { label: "Pro", scans: 150, pools: { city: 40, "10": 30, "25": 20, "50": 10 }, priceCents: 3900, price: "$39/month" },
+};
+export const poolTotal = (plan) => SCOPES.reduce((n, k) => n + (plan.pools[k] || 0), 0);
+// Which pool a search draws from. A radius is rounded up to the next distance; a province or country search uses the widest pool.
+export const bucketOf = (sc, wide) => (wide ? "50" : !sc || sc === "city" ? "city" : +sc <= 10 ? "10" : +sc <= 25 ? "25" : "50");
 export const FREE_SEARCHES = 1, SEARCH_REPEAT_MS = 10 * 60 * 1000;
 export const tierOf = (r) => (r && PLANS[r.tier] ? r.tier : r && r.tier === "free" ? "free" : "legacy");
 const limitOf = (r) => (PLANS[tierOf(r)] ? PLANS[tierOf(r)].scans : r.limit);
-export const searchInfo = (r) => ({ used: r.searches || 0, limit: tierOf(r) === "free" ? FREE_SEARCHES : null });
+// Free: 1 search ever. Paid: this month's use against each distance's pool (resets with the month, like scans). Legacy: unlimited.
+export function searchInfo(r, now = new Date()) {
+  const t = tierOf(r);
+  if (PLANS[t]) {
+    const live = r.sMonth === monthKey(now) && r.sUsed ? r.sUsed : {}, by = {};
+    for (const k of SCOPES) by[k] = { used: Math.min(live[k] || 0, PLANS[t].pools[k]), limit: PLANS[t].pools[k] };
+    return { used: SCOPES.reduce((n, k) => n + by[k].used, 0), limit: poolTotal(PLANS[t]), monthly: true, by };
+  }
+  return { used: r.searches || 0, limit: t === "free" ? FREE_SEARCHES : null };
+}
 
 const view = (code, r, now = new Date()) => ({
   code, label: r.label || "", tier: tierOf(r), searches: r.searches || 0, limit: limitOf(r), used: r.month === monthKey(now) ? r.used : 0, month: monthKey(now),
@@ -64,7 +81,7 @@ export async function authorize(req, now = new Date()) {
   if (r.revoked) return { ok: false, status: 403, error: "This access code has been paused." };
   if (r.expiresAt && new Date(r.expiresAt) < now) return { ok: false, status: 403, error: "This access code has expired." };
   const v = view(code, r, now);
-  return { ok: true, role: "user", code, rec: r, quota: { used: v.used, limit: v.limit, month: v.month }, label: r.label || "", tier: tierOf(r), search: searchInfo(r) };
+  return { ok: true, role: "user", code, rec: r, quota: { used: v.used, limit: v.limit, month: v.month }, label: r.label || "", tier: tierOf(r), search: searchInfo(r, now) };
 }
 export const quotaLeft = (a) => (a.role === "owner" ? Infinity : Math.max(0, a.quota.limit - a.quota.used));
 
@@ -104,18 +121,32 @@ export async function recordSeen(auth, now = new Date()) {
   return true;
 }
 
-// ---------- searches (the free trial allows FREE_SEARCHES; paid and legacy codes are unlimited)
-export const searchAllowed = (auth) => auth.role !== "user" || auth.search.limit == null || auth.search.used < auth.search.limit;
-// Counts one search, unless it repeats the same search within 10 minutes (switching place, retrying).
-export async function recordSearch(auth, fp, now = new Date()) {
+// ---------- searches (the free trial allows FREE_SEARCHES; paid plans have a monthly pool per distance; legacy codes are unlimited)
+// bucket = the distance pool this search draws from (see bucketOf). Without one, a paid code is checked against its monthly total.
+export function searchAllowed(auth, bucket) {
+  if (auth.role !== "user") return true;
+  const q = auth.search;
+  if (q.by && SCOPES.includes(bucket)) return q.by[bucket].used < q.by[bucket].limit;
+  return q.limit == null || q.used < q.limit;
+}
+// Counts one search, unless it repeats the same search at the same distance within 10 minutes (switching place, retrying).
+export async function recordSearch(auth, fp, now = new Date(), bucket = "city") {
   if (auth.role !== "user") return null;
   const { s, r } = await readCode(auth.code);
   if (!r) return null;
-  const same = fp && r.lastSearchFp === fp && r.lastSearchAt && now - new Date(r.lastSearchAt) < SEARCH_REPEAT_MS;
-  if (!same) r.searches = (r.searches || 0) + 1;
-  r.lastSearchFp = String(fp || "").slice(0, 120); r.lastSearchAt = now.toISOString();
+  const b = SCOPES.includes(bucket) ? bucket : "city";
+  const same = fp && r.lastSearchFp === fp && (r.lastSearchBucket || b) === b && r.lastSearchAt && now - new Date(r.lastSearchAt) < SEARCH_REPEAT_MS;
+  if (!same) {
+    r.searches = (r.searches || 0) + 1;
+    if (PLANS[tierOf(r)]) {
+      const mk = monthKey(now);
+      if (r.sMonth !== mk) { r.sMonth = mk; r.sUsed = {}; }
+      r.sUsed[b] = (r.sUsed[b] || 0) + 1;
+    }
+  }
+  r.lastSearchFp = String(fp || "").slice(0, 120); r.lastSearchBucket = b; r.lastSearchAt = now.toISOString();
   await s.setJSON(auth.code, r);
-  return { ...searchInfo(r), counted: !same };
+  return { ...searchInfo(r, now), counted: !same, bucket: b };
 }
 
 // ---------- billing (called by the Stripe webhook only)

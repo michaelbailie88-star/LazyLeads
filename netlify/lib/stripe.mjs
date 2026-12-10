@@ -13,7 +13,7 @@ export function verifySignature(raw, header, secret, nowMs = Date.now(), toleran
   return v1.some((h) => /^[0-9a-f]{64}$/i.test(h) && crypto.timingSafeEqual(Buffer.from(h, "hex"), want));
 }
 
-// Two currencies, same prices: Starter $19, Pro $49 a month, in CAD (Canada) or USD (United States).
+// Two currencies, same prices: Starter $19, Pro $39 a month, in CAD (Canada) or USD (United States).
 export const CURRENCIES = ["cad", "usd"];
 export const currencyOf = (o) => (CURRENCIES.includes(String((o && o.currency) || "").toLowerCase()) ? String(o.currency).toLowerCase() : null);
 // Which plan was bought: the payment link's metadata tier first; if that's missing, the amount in a supported currency.

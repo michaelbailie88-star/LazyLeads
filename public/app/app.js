@@ -100,7 +100,8 @@ function drawScansLeft() {
   const p = $("scansLeft"); if (!S.session) { p.classList.add("hidden"); return; }
   const sl = searchesLeft();
   syncForm(); drawWideNote(); // the free plan's city-only limit shows in the search form
-  p.classList.remove("hidden"); p.textContent = isOwnerRole() ? "Owner" : (sl != null ? (sl > 0 ? `${sl} free search${sl === 1 ? "" : "es"}` : "Free search used") : `${quotaLeft()} scans left`);
+  p.classList.remove("hidden"); const paidQ = S.session.search && S.session.search.monthly;
+  p.textContent = isOwnerRole() ? "Owner" : (paidQ ? `${quotaLeft()} scans · ${sl} searches left` : sl != null ? (sl > 0 ? `${sl} free search${sl === 1 ? "" : "es"}` : "Free search used") : `${quotaLeft()} scans left`);
 }
 // ---------- plans: shown when a free user runs out of searches or scans
 const payUrl = (url, code) => url + (url.includes("?") ? "&" : "?") + "client_reference_id=" + encodeURIComponent(code);
@@ -109,11 +110,11 @@ function showUpgrade(reason) {
   const tier = S.session.tier, usd = S.session.currency ? S.session.currency === "usd" : senderCountry(profile()) === "us";
   const planSet = usd && Object.keys(S.session.plansUSD || {}).length ? S.session.plansUSD : S.session.plans, cur = usd && planSet === S.session.plansUSD ? "USD" : "CAD";
   const plans = Object.entries(planSet || {}).filter(([k]) => tier === "free" || (tier === "starter" && k === "pro"));
-  if (tier === "pro" || (tier === "legacy")) { if (reason === "scans") toast("No scans left this month."); return; }
+  if (tier === "pro" || (tier === "legacy")) { if (reason === "scans") toast("No scans left this month."); else if (reason === "searches") toast("No searches left at that distance this month."); return; }
   const code = S.cred && S.cred.kind === "code" ? S.cred.value : "";
-  const nl = lockedN(), why = reason === "widen" ? "Your city is just the start." : reason === "locked" ? `${nl} more businesses are locked.` : reason === "scans" ? (tier === "starter" ? "You've used this month's scans." : "You've used your free scans this month.") : `You've used your free search.`;
+  const nl = lockedN(), why = reason === "widen" ? "Your city is just the start." : reason === "locked" ? `${nl} more businesses are locked.` : reason === "scans" ? (tier === "starter" ? "You've used this month's scans." : "You've used your free scans this month.") : tier === "starter" ? "You've used this month's searches." : `You've used your free search.`;
   const cards = plans.map(([k, p]) => h("div", { class: "plan" + (k === "pro" ? " pro" : "") }, h("h3", {}, p.label), h("div", { class: "price" }, p.price, h("small", {}, " " + cur)),
-    h("ul", {}, h("li", {}, "Unlimited searches"), h("li", {}, "10, 25 and 50 km reach: thousands of leads"), h("li", {}, `${p.scans} site scans a month`), h("li", {}, "Scans tab, email composer and consent log")),
+    h("ul", {}, h("li", {}, `${p.searches} searches a month`), h("li", {}, p.pools ? `${p.pools.city} city · ${p.pools["10"]} at 10 km · ${p.pools["25"]} at 25 km · ${p.pools["50"]} at 50 km` : "10, 25 and 50 km reach: thousands of leads"), h("li", {}, `${p.scans} site scans a month`), h("li", {}, "Scans tab, email composer and consent log")),
     h("a", { class: "btn primary", href: payUrl(p.url, code) }, `Get ${p.label}`)));
   box.className = "upgrade"; box.replaceChildren(h("h2", {}, why),
     cards.length ? h("p", {}, reason === "widen" ? "Your free search covers the city itself: hundreds of local businesses. Go 10, 25 or 50 km around and a single search reaches thousands of leads. Pick a plan to widen your reach." : reason === "locked" ? "Pick a plan and this same search opens up in full, right away. Nothing to redo." : "Pick a plan to keep going. Your saved businesses and scans stay exactly as they are.") : h("p", {}, "Paid plans open soon. Email ", link("mailto:" + SENDER.email, SENDER.email), " and we'll set you up."),
@@ -135,30 +136,31 @@ async function pollPaid() {
   toast("Still processing. Refresh this page in a minute.");
 }
 // The search itself runs in the browser; the server only keeps count so the free trial can be enforced.
-async function searchGate() {
+async function searchGate(sc = "city", wide = false) {
   if (!S.session || isOwnerRole()) return true;
   try {
-    const r = await fetch("/api/ll-search", { method: "POST", headers: headers(), body: JSON.stringify({ action: "check" }) });
+    const r = await fetch("/api/ll-search", { method: "POST", headers: headers(), body: JSON.stringify({ action: "check", sc, wide }) });
     const j = await r.json().catch(() => ({}));
-    if (r.status === 402) { if (j.search) S.session.search = j.search; drawScansLeft(); say("You've used your free search. Pick a plan below to keep searching.", true); showUpgrade("searches"); return false; }
+    if (r.status === 402) { if (j.search) S.session.search = j.search; drawScansLeft(); applyFreeGate(); say(j.search && j.search.monthly ? (j.error || "You've used this month's searches for that distance.") : "You've used your free search. Pick a plan below to keep searching.", true); showUpgrade("searches"); return false; }
     if (r.status === 401 || r.status === 403) { say(j.error || "Your access code isn't valid any more.", true); return false; }
   } catch { /* server unreachable: don't block the user over it */ }
   return true;
 }
 // Tells the server one search finished and returns what the person should be told about their count.
 // "Same search" = same place and same query (radius changes don't matter); it's free for 10 minutes.
-async function recordSearch(found, fp) {
+async function recordSearch(found, fp, sc = "city", wide = false) {
   if (!S.session || isOwnerRole()) return "";
   if (!found) return " Nothing found, so this search wasn't counted.";
   let j = null;
   try {
-    const r = await fetch("/api/ll-search", { method: "POST", headers: headers(), body: JSON.stringify({ action: "record", found, fp }) });
+    const r = await fetch("/api/ll-search", { method: "POST", headers: headers(), body: JSON.stringify({ action: "record", found, fp, sc, wide }) });
     j = await r.json().catch(() => null); if (!r.ok) j = null;
   } catch { j = null; }
   if (j && j.search) S.session.search = j.search; else await refreshSession();
-  drawScansLeft(); renderList(); const sl = searchesLeft(); if (lockedN()) showUpgrade("locked"); else if (sl === 0) showUpgrade("searches");
+  drawScansLeft(); applyFreeGate(); renderList(); const sl = searchesLeft(); if (lockedN()) showUpgrade("locked"); else if (sl === 0) showUpgrade("searches");
   if (sl == null) return "";
-  const left = `${sl} search${sl === 1 ? "" : "es"} left`;
+  const bk = S.session.search && S.session.search.by && S.session.search.by[wide ? "50" : sc], bn = wide || sc === "50" ? "50 km" : sc === "city" ? "city" : sc + " km";
+  const left = bk ? `${Math.max(0, bk.limit - bk.used)} ${bn} search${bk.limit - bk.used === 1 ? "" : "es"} left this month` : `${sl} search${sl === 1 ? "" : "es"} left`;
   if (!j) return ` ${left}.`;
   return j.repeat ? ` Same search as a few minutes ago, so it's free. ${left}.` : ` This search counted. ${left}.`;
 }
@@ -244,11 +246,13 @@ function inputs() {
 }
 // Free plan: the one free search covers the city only. The wider distances stay in the list, locked, so people can see what a plan adds.
 function applyFreeGate() {
-  const sel = $("scope"), free = isFreeTier();
+  const sel = $("scope"), free = isFreeTier(), by = !free && S.session && !isOwnerRole() && S.session.search && S.session.search.monthly ? S.session.search.by : null;
   for (const o of sel.options) {
-    if (o.value === "city") continue;
     if (!o.dataset.label) o.dataset.label = o.textContent;
-    o.disabled = free; o.textContent = free ? "🔒 " + o.dataset.label + " (plan)" : o.dataset.label;
+    if (o.value === "city") { o.textContent = by ? `${o.dataset.label} (${by.city.limit - by.city.used} left)` : o.dataset.label; o.disabled = !!by && by.city.used >= by.city.limit; continue; }
+    const b = by && by[o.value], none = !!b && b.used >= b.limit;
+    o.disabled = free || none;
+    o.textContent = free ? "🔒 " + o.dataset.label + " (plan)" : b ? `${o.dataset.label} (${b.limit - b.used} left)` : o.dataset.label;
   }
   if (free && sel.value !== "city") sel.value = "city";
 }
@@ -308,7 +312,7 @@ function drawModeNote(place) {
 async function runSearch(placeIdx = 0) {
   if (S.busy) return;
   syncForm(); const { country, where, province, wide, sc, text, catId } = inputs();
-  if (!(await searchGate())) return;
+  if (!(await searchGate(sc, wide))) return;
   const plan = resolve({ text, catId });
   if (isFreeTier() && (wide || sc !== "city")) { say(wide ? "Type a city: your free search covers one city. A whole province or country needs a plan." : "Your free search covers the city only. 10, 25 and 50 km around need a plan.", true); showUpgrade("widen"); return; }
   if (isFreeTier()) return runServerSearch({ placeIdx, country, where, province, wide, sc, plan });
@@ -361,7 +365,7 @@ async function runSearch(placeIdx = 0) {
     const msg = (!leads.length && keepOld) ? `The map servers are not answering right now, so these are your ${oldIds.length} saved results from your last search here. Try again in a few minutes for a fresh list.` : (leads.length ? `${leads.length} businesses found${sc === "city" ? " in" : " around"} ${place.label}.${res.partial ? (byUser ? " You stopped the search, so this is what loaded." : wide ? ` Partial list: a whole ${province ? countryOf(country).regionWord : "country"} is too big for the free map servers to finish, so it stopped at the time limit. Add a city or pick a category to go deeper.` : ` It stopped at the ${limitSec(wide, sc)} second limit, so this is what loaded. Search again for more.`) : res.failed ? " Some map servers were slow, so search again for more." : ""}` : res.partial ? "The map servers were too slow this time. Wait a minute and search again." : "Nothing is mapped there for that search.");
     if (wide) $("nudge").classList.add("hidden"); else drawNudge(leads.length, plan, sc);
     drawModeNote(place);
-    say((backup && leads.length ? "The main map servers were busy, so this list comes from the backup source and may be shorter than usual. Search again in a few minutes for a fuller list. " : "") + msg + (await recordSearch(leads.length, searchFp(S.places[0] || place, plan, wide, province))));
+    say((backup && leads.length ? "The main map servers were busy, so this list comes from the backup source and may be shorter than usual. Search again in a few minutes for a fuller list. " : "") + msg + (await recordSearch(leads.length, searchFp(S.places[0] || place, plan, wide, province), sc, wide)));
     if (S.places.length > 1) {
       const box = $("placePick");
       box.replaceChildren(h("div", { class: "fine" }, "Not the right place? Try:"), h("div", { class: "place" }, S.places.slice(0, 6).map((p, i) => h("button", { type: "button", class: "chip" + (i === placeIdx ? " primary" : ""), onclick: () => { S.busy = false; runSearch(i); } }, p.label))));

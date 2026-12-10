@@ -1,5 +1,5 @@
 // Verifies a key or access code and reports the role, plan, remaining scans and searches. Does not consume anything.
-import { authorize, recordSeen, J, PLANS, FREE_SEARCHES } from "../lib/access.mjs";
+import { authorize, recordSeen, J, PLANS, FREE_SEARCHES, poolTotal } from "../lib/access.mjs";
 const env = (k) => (typeof Netlify !== "undefined" && Netlify.env ? Netlify.env.get(k) : process.env[k]) || "";
 // Public Stripe Payment Link URLs (not secrets). The app adds the user's code so the webhook knows who paid.
 // CAD links: STRIPE_LINK_STARTER_CA / STRIPE_LINK_PRO_CA (the older STRIPE_LINK_STARTER / STRIPE_LINK_PRO still work).
@@ -7,7 +7,7 @@ const env = (k) => (typeof Netlify !== "undefined" && Netlify.env ? Netlify.env.
 const ENV = { cad: { starter: ["STRIPE_LINK_STARTER_CA", "STRIPE_LINK_STARTER"], pro: ["STRIPE_LINK_PRO_CA", "STRIPE_LINK_PRO"] }, usd: { starter: ["STRIPE_LINK_STARTER_US"], pro: ["STRIPE_LINK_PRO_US"] } };
 export const links = (currency = "cad") => Object.fromEntries(Object.entries(ENV[currency]).map(([k, names]) => [k, names.map(env).find(Boolean) || ""])
   .filter(([, u]) => /^https:\/\/(buy|checkout)\.stripe\.com\//.test(u))
-  .map(([k, u]) => [k, { url: u, label: PLANS[k].label, price: PLANS[k].price, currency: currency.toUpperCase(), scans: PLANS[k].scans }]));
+  .map(([k, u]) => [k, { url: u, label: PLANS[k].label, price: PLANS[k].price, currency: currency.toUpperCase(), scans: PLANS[k].scans, pools: PLANS[k].pools, searches: poolTotal(PLANS[k]) }]));
 export default async (req) => {
   if (req.method !== "POST") return J({ error: "Use POST." }, 405);
   const a = await authorize(req);

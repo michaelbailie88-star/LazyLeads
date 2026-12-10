@@ -59,10 +59,10 @@ test("payment upgrades the code automatically; cancelling puts it back on the fr
   assert.equal((await search(c, { action: "check" })).status, 402);
   const up = await (await hook(paid(c))).json(); assert.equal(up.tier, "starter");
   const s = await (await post(sessionHandler, { "x-ll-code": c })).json();
-  assert.equal(s.tier, "starter"); assert.equal(s.quota.limit, 50); assert.equal(s.search.limit, null);
+  assert.equal(s.tier, "starter"); assert.equal(s.quota.limit, 50); assert.equal(s.search.limit, 50); assert.equal(s.search.monthly, true); assert.equal(s.search.used, 0);
   assert.equal((await search(c, { action: "check" })).status, 200);
-  await hook(paid(c, { metadata: {}, amount_total: 4900 }));                        // metadata missing: price decides
-  assert.equal((await (await post(sessionHandler, { "x-ll-code": c })).json()).quota.limit, 300);
+  await hook(paid(c, { metadata: {}, amount_total: 3900 }));                        // metadata missing: price decides
+  assert.equal((await (await post(sessionHandler, { "x-ll-code": c })).json()).quota.limit, 150);
   const down = await (await hook({ type: "customer.subscription.deleted", data: { object: { id: "sub_1", status: "canceled" } } })).json(); assert.equal(down.downgraded, c);
   assert.equal((await search(c, { action: "check" })).status, 402);
   assert.equal((await (await post(sessionHandler, { "x-ll-code": c })).json()).tier, "free");

@@ -155,7 +155,7 @@ const session = async (code) => (await sessionHandler(new Request("http://x/api/
 test("tier and currency are read from a Stripe session in CAD or USD; other currencies are refused", () => {
   assert.equal(tierFromSession({ metadata: { tier: "pro" }, currency: "usd" }), "pro");
   assert.equal(tierFromSession({ currency: "cad", amount_total: 1900 }), "starter");
-  assert.equal(tierFromSession({ currency: "usd", amount_total: 4900 }), "pro");
+  assert.equal(tierFromSession({ currency: "usd", amount_total: 3900 }), "pro");
   assert.equal(tierFromSession({ currency: "eur", amount_total: 1900 }), null);
   assert.equal(tierFromSession({ currency: "usd", amount_total: 1234 }), null);
   assert.equal(currencyOf({ currency: "USD" }), "usd"); assert.equal(currencyOf({ currency: "gbp" }), null); assert.equal(currencyOf({}), null);
@@ -163,9 +163,9 @@ test("tier and currency are read from a Stripe session in CAD or USD; other curr
 test("USD payment upgrades the code, records USD and sets the scan quota; CAD does the same in CAD", async () => {
   __setStore(new FakeStore()); process.env.STRIPE_WEBHOOK_SECRET = SECRET;
   const us = (await createCode({ tier: "free", limit: 5 })).code, ca = (await createCode({ tier: "free", limit: 5 })).code;
-  const r1 = await (await hook(paid(us, { currency: "usd", amount_total: 4900, metadata: { tier: "pro" } }))).json();
+  const r1 = await (await hook(paid(us, { currency: "usd", amount_total: 3900, metadata: { tier: "pro" } }))).json();
   assert.deepEqual([r1.tier, r1.currency], ["pro", "usd"]);
-  const s1 = await session(us); assert.equal(s1.tier, "pro"); assert.equal(s1.quota.limit, 300); assert.equal(s1.currency, "usd");
+  const s1 = await session(us); assert.equal(s1.tier, "pro"); assert.equal(s1.quota.limit, 150); assert.equal(s1.currency, "usd");
   const r2 = await (await hook(paid(ca, { currency: "cad", amount_total: 1900, metadata: {} }))).json();
   assert.deepEqual([r2.tier, r2.currency], ["starter", "cad"]);
   const s2 = await session(ca); assert.equal(s2.quota.limit, 50); assert.equal(s2.currency, "cad");
