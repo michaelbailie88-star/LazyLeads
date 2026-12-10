@@ -6,12 +6,12 @@
 <link rel="stylesheet" href="/ds.css"><link rel="stylesheet" href="app.css">
 </head><body>
 <header class="dark topbar"><div class="wrap bar">
-  <div class="bar-l"><button class="menu hidden" id="btnWork" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Your work"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span><span class="dot hidden" id="workDue"></span></button><a class="brand" href="/app/"><img class="mk" src="/img/mark.png" alt="" width="34" height="34"><span>Lazy<b>Leads</b></span></a></div>
+  <div class="bar-l"><button class="menu hidden" id="btnWork" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Your work"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span><span class="dot hidden" id="workDue"></span></button><a class="brand" href="/app/" aria-label="LazyLeads"><img class="wm" src="/img/wordmark.png" alt="LazyLeads" width="169" height="30"></a></div>
   <div class="bar-r"><span class="pill hidden" id="scansLeft"></span><button class="sm" id="btnSettings" type="button">Settings</button></div>
 </div></header>
 
 <section id="gate" class="wrap gate hidden">
-  <div class="card"><img class="gatelogo" src="/img/logo.jpg" alt="LazyLeads" width="180" height="182"><h1 class="h-sm">Welcome</h1>
+  <div class="card"><img class="gatelogo" src="/img/logo-full.png" alt="LazyLeads" width="180" height="182"><h1 class="h-sm">Welcome</h1>
    <p>Enter the invite code you were sent. It looks like <b>LL-ABCD-EFGH</b>.</p>
    <form id="gateForm"><label>Invite code <input id="gateIn" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label>
    <button class="primary" type="submit">Continue</button><p class="msg" id="gateMsg" role="status"></p></form>
