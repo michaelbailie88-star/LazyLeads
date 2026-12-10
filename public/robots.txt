@@ -2,3 +2,5 @@ User-agent: *
 Allow: /
 Disallow: /app/
 Disallow: /admin/
+
+Sitemap: https://lazyleads.net/sitemap.xml
