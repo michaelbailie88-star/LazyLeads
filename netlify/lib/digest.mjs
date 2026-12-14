@@ -17,7 +17,7 @@ export async function digestStore() {
 }
 export const APP_URL = () => (env("LAZYLEADS_URL") || "https://lazyleads.net").replace(/\/+$/, "");
 export const SEEN_KEEP = 3000, TOP_N = 10, MIN_GAP_MS = 6 * 864e5, CONFIRM_GAP_MS = 60 * 60 * 1000;
-const PAID = new Set(["starter", "pro", "legacy"]);
+const PAID = new Set(["starter", "growth", "pro", "legacy"]);
 
 // ---- who: "owner" or "code:LL-XXXX-XXXX". Only the owner key or a code on a paid plan may use this.
 export const idFor = (auth) => (auth.role === "owner" ? "owner" : "code:" + auth.code);
@@ -72,7 +72,7 @@ export function pickNew(leads, seen, n = TOP_N, now = new Date()) {
 
 // ---- settings changes (called by /api/ll-digest)
 export async function enable(auth, { email, request }, { now = new Date() } = {}) {
-  if (!eligible(auth)) return { status: 403, body: { error: "The weekly email is part of Starter and Pro." } };
+  if (!eligible(auth)) return { status: 403, body: { error: "The weekly email is part of Starter, Growth and Pro." } };
   if (!configured()) return { status: 503, body: { error: "Email isn't set up on the server yet." } };
   if (!secret()) return { status: 503, body: { error: "The weekly email isn't set up on the server yet." } };
   email = String(email || "").trim().toLowerCase();

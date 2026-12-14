@@ -109,10 +109,10 @@ function showUpgrade(reason) {
   const box = $("upgrade"); if (!S.session || isOwnerRole()) return;
   const tier = S.session.tier, usd = S.session.currency ? S.session.currency === "usd" : senderCountry(profile()) === "us";
   const planSet = usd && Object.keys(S.session.plansUSD || {}).length ? S.session.plansUSD : S.session.plans, cur = usd && planSet === S.session.plansUSD ? "USD" : "CAD";
-  const plans = Object.entries(planSet || {}).filter(([k]) => tier === "free" || (tier === "starter" && k === "pro"));
+  const plans = Object.entries(planSet || {}).filter(([k]) => tier === "free" || (tier === "starter" && (k === "growth" || k === "pro")) || (tier === "growth" && k === "pro"));
   if (tier === "pro" || (tier === "legacy")) { if (reason === "scans") toast("No scans left this month."); else if (reason === "searches") toast("No searches left at that distance this month."); return; }
   const code = S.cred && S.cred.kind === "code" ? S.cred.value : "";
-  const nl = lockedN(), why = reason === "widen" ? "Your city is just the start." : reason === "locked" ? `${nl} more businesses are locked.` : reason === "scans" ? (tier === "starter" ? "You've used this month's scans." : "You've used your free scans this month.") : tier === "starter" ? "You've used this month's searches." : `You've used your free search.`;
+  const nl = lockedN(), why = reason === "widen" ? "Your city is just the start." : reason === "locked" ? `${nl} more businesses are locked.` : reason === "scans" ? (tier === "starter" || tier === "growth" ? "You've used this month's scans." : "You've used your free scans this month.") : tier === "starter" || tier === "growth" ? "You've used this month's searches." : `You've used your free search.`;
   const cards = plans.map(([k, p]) => h("div", { class: "plan" + (k === "pro" ? " pro" : "") }, h("h3", {}, p.label), h("div", { class: "price" }, p.price, h("small", {}, " " + cur)),
     h("ul", {}, h("li", {}, `${p.searches} searches a month`), h("li", {}, p.pools ? `${p.pools.city} city · ${p.pools["10"]} at 10 km · ${p.pools["25"]} at 25 km · ${p.pools["50"]} at 50 km` : "10, 25 and 50 km reach: thousands of leads"), h("li", {}, `${p.scans} site scans a month`), h("li", {}, "Scans tab, email composer and consent log")),
     h("a", { class: "btn primary", href: payUrl(p.url, code) }, `Get ${p.label}`)));
@@ -130,7 +130,7 @@ async function pollPaid() {
   toast("Payment received. Upgrading your plan…");
   for (let i = 0; i < 12; i++) {
     const s = await refreshSession();
-    if (s && s.tier && s.tier !== "free") { toast(`You're on ${s.tier === "pro" ? "Pro" : "Starter"} now.`); history.replaceState(null, "", "/app/"); return; }
+    if (s && s.tier && s.tier !== "free") { toast(`You're on ${s.tier === "pro" ? "Pro" : s.tier === "growth" ? "Growth" : "Starter"} now.`); history.replaceState(null, "", "/app/"); return; }
     await new Promise((r) => setTimeout(r, 2500));
   }
   toast("Still processing. Refresh this page in a minute.");
@@ -205,7 +205,7 @@ async function enter(cred) {
     S.profile = { ...cur, ...o, address: cur.address || o.address, phone: cur.phone || o.phone, attested: cur.attested, attestedAt: cur.attestedAt };
     store.set("profile", S.profile); S.filled = true;
   }
-  if (!S.profile) { S.profile = isOwnerRole() ? ownerProfile() : { ...emptyProfile(), offerId: guessOffer(S.session.sells) }; store.set("profile", S.profile); if (!isOwnerRole()) openSettings(true); }
+  if (!S.profile) { S.profile = isOwnerRole() ? ownerProfile() : { ...emptyProfile(), offerId: guessOffer(S.session.sells) }; store.set("profile", S.profile); }
   if (S.filled) { S.filled = false; openSettings(true); toast("Details filled in. Add your address, then save."); }
   $("country").value = senderCountry(profile()); fillRegions(); $("country").dispatchEvent(new Event("change")); // the search starts in the country you send from
   starterSearch(); // first visit on the free plan: the form is already filled in, so it is one tap to the first result
@@ -1185,14 +1185,14 @@ function openSettings(first) {
   const openBox = h("div", { class: "sh-sec" }, h("h3", {}, "Tell me when they open it"),
     h("label", { class: "chk" }, openChk, "Email me once when a business opens the website report I sent"), openHint,
     h("p", { class: "fine" }, "Works only for reports sent through LazyLeads. You hear about the first open only, with no device, location or visit count. If it's off, report links carry nothing that points back to you."));
-  // weekly fresh-leads email (Starter, Pro and owner). Double opt-in: the address gets a confirmation link before anything is sent.
+  // weekly fresh-leads email (Starter, Growth, Pro and owner). Double opt-in: the address gets a confirmation link before anything is sent.
   const wkBox = h("div", { class: "sh-sec" }, h("h3", {}, "Weekly email: new leads"), h("p", { class: "fine" }, "Loading…"));
   (async () => {
     const call = async (body) => { const r = await fetch("/api/ll-digest", { method: "POST", headers: headers(), body: JSON.stringify(body) }).catch(() => null); const j = r ? await r.json().catch(() => ({})) : {}; return { ok: !!(r && r.ok), j }; };
     const draw = async (note) => {
       const { ok, j } = await call({ action: "get" });
       if (!ok) { wkBox.replaceChildren(h("h3", {}, "Weekly email: new leads"), h("p", { class: "fine" }, "Couldn't load this right now.")); return; }
-      if (!j.eligible) { wkBox.replaceChildren(h("h3", {}, "Weekly email: new leads"), h("p", { class: "fine" }, "Every Monday we email you the best businesses from your search that you haven't been shown before. It comes with Starter and Pro.")); return; }
+      if (!j.eligible) { wkBox.replaceChildren(h("h3", {}, "Weekly email: new leads"), h("p", { class: "fine" }, "Every Monday we email you the best businesses from your search that you haven't been shown before. It comes with Starter, Growth and Pro.")); return; }
       const mail = h("input", { type: "email", autocomplete: "email", placeholder: "you@example.com", "aria-label": "Email for the weekly email" }); mail.value = j.email || (isEmailAddr(p.email) ? p.email.trim() : "");
       const msg = h("p", { class: "fine", "aria-live": "polite" }, note || "");
       const mine = S.lastSearch ? S.lastSearch.plan.label + " near " + String(S.lastSearch.place.label || "").split(",")[0] : "";

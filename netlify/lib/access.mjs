@@ -27,12 +27,13 @@ export function isOwner(key) {
 }
 export const ownerConfigured = () => env("LAZYLEADS_KEY").length >= 12;
 
-// Plans. tier "free" = the trial (1 search ever, the city only); "starter"/"pro" = paid: a monthly pool of searches for each
+// Plans. tier "free" = the trial (1 search ever, the city only); "starter"/"growth"/"pro" = paid: a monthly pool of searches for each
 // distance (city, 10, 25 and 50 km; a province or country search draws from the 50 km pool) plus a monthly scan cap.
 // Codes with no tier field are grandfathered ("legacy"): their own scan limit, unlimited searches.
 export const SCOPES = ["city", "10", "25", "50"];
 export const PLANS = {
   starter: { label: "Starter", scans: 50, pools: { city: 20, "10": 15, "25": 10, "50": 5 }, priceCents: 1900, price: "$19/month" },
+  growth: { label: "Growth", scans: 127, pools: { city: 34, "10": 26, "25": 17, "50": 8 }, priceCents: 3600, price: "$36/month" },
   pro: { label: "Pro", scans: 150, pools: { city: 40, "10": 30, "25": 20, "50": 10 }, priceCents: 3900, price: "$39/month" },
 };
 export const poolTotal = (plan) => SCOPES.reduce((n, k) => n + (plan.pools[k] || 0), 0);

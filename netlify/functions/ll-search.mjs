@@ -17,7 +17,7 @@ export default async (req) => {
   }
   if (!searchAllowed(auth, bucket)) {
     const paid = !!PLANS[auth.tier], name = bucket === "city" ? "city" : `${bucket} km`;
-    return J({ error: paid ? `You've used this month's ${name} searches. They come back next month${auth.tier === "starter" ? ", or move up to Pro for more" : ""}.` : "You've used your free searches.", upgrade: true, bucket, search: auth.search }, 402);
+    return J({ error: paid ? `You've used this month's ${name} searches. They come back next month${auth.tier === "starter" ? ", or move up to Growth or Pro for more" : auth.tier === "growth" ? ", or move up to Pro for more" : ""}.` : "You've used your free searches.", upgrade: true, bucket, search: auth.search }, 402);
   }
   return J({ ok: true, search: auth.search || null });
 };

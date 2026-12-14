@@ -82,7 +82,7 @@ function ago(t){if(!t)return "never";var d=Math.floor((Date.now()-new Date(t))/8
   var sp=$("spark");sp.replaceChildren();var mx=1;d.series.forEach(function(x){mx=Math.max(mx,x.requested,x.opened)});
   d.series.forEach(function(x){sp.append(el("span",{title:x.date+": "+x.requested+" got a code, "+x.opened+" opened"},el("i",{class:"op",style:"height:"+Math.round(x.opened/mx*100)+"%"}),el("i",{class:"rq",style:"height:"+Math.round(x.requested/mx*100)+"%"})))});
   $("sLast").textContent="Last 30 days · "+t.active7+" active this week · "+t.active30+" this month · "+t.searchesAll+" searches · "+t.scansAll+" scans";
-  $("sNote").textContent=t.requested+" asked for access on the site"+(t.added?" · "+t.added+" codes you made by hand":"")+" · "+(d.tiers.starter+d.tiers.pro)+" paying · "+t.paused+" paused. Worked out from invite codes only; no tracking scripts or cookies.";
+  $("sNote").textContent=t.requested+" asked for access on the site"+(t.added?" · "+t.added+" codes you made by hand":"")+" · "+(d.tiers.starter+(d.tiers.growth||0)+d.tiers.pro)+" paying · "+t.paused+" paused. Worked out from invite codes only; no tracking scripts or cookies.";
   $("pSum").textContent="People ("+d.people.length+")";var P=$("people");P.replaceChildren();
   d.people.forEach(function(p){P.append(el("div",{class:"p"},el("b",{},p.name+(p.paused?" (paused)":"")),el("span",{class:"tag map"},STAGE[p.stage]),
    el("span",{class:"fine"},(p.email?p.email+" · ":"")+(p.auto?"asked on the site ":"added by you ")+ago(p.createdAt)+" · last seen "+ago(p.lastSeenAt)+" · "+p.searches+(p.searches===1?" search, ":" searches, ")+p.scans+(p.scans===1?" scan":" scans")+" · "+p.tier)))});
