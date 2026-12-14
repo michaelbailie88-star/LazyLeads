@@ -78,3 +78,9 @@ test("code email: big one-tap button links to the app with the code filled in", 
   assert.match(e.html, /href="https:\/\/a\.example\/app\/\?code=LL-AAAA-BBBB"/);
   assert.match(e.html, /Open LazyLeads/); assert.match(e.text, /\/app\/\?code=LL-AAAA-BBBB/);
 });
+
+test("request: two requests for the same new address at the same moment make one code and one email", async () => {
+  setup(); const [a, b] = await Promise.all([call(good()), call(good({ name: "Sam R" }))]);
+  assert.equal(a.status, 200); assert.equal(b.status, 200);
+  assert.equal((await listCodes()).length, 1); assert.equal(sent.length, 1);
+});

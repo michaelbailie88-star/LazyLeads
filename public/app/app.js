@@ -205,9 +205,10 @@ async function enter(cred) {
     S.profile = { ...cur, ...o, address: cur.address || o.address, phone: cur.phone || o.phone, attested: cur.attested, attestedAt: cur.attestedAt };
     store.set("profile", S.profile); S.filled = true;
   }
-  if (!S.profile) { S.profile = isOwnerRole() ? ownerProfile() : emptyProfile(); store.set("profile", S.profile); if (!isOwnerRole()) openSettings(true); }
+  if (!S.profile) { S.profile = isOwnerRole() ? ownerProfile() : { ...emptyProfile(), offerId: guessOffer(S.session.sells) }; store.set("profile", S.profile); if (!isOwnerRole()) openSettings(true); }
   if (S.filled) { S.filled = false; openSettings(true); toast("Details filled in. Add your address, then save."); }
   $("country").value = senderCountry(profile()); fillRegions(); $("country").dispatchEvent(new Event("change")); // the search starts in the country you send from
+  starterSearch(); // first visit on the free plan: the form is already filled in, so it is one tap to the first result
   const had = S.ids.length; S.ids = S.ids.filter((id) => S.leads[id]); // ids whose businesses were never saved can't be shown
   if (S.ids.length < had) { store.set("ids", S.ids); say(`${had - S.ids.length} saved results couldn't be restored (too big for this browser's storage). Search again, with a city or category, for a fresh list.`, true); }
   rescoreAll(); if (S.ids.length) { $("results").classList.remove("hidden"); renderList(); }
@@ -216,6 +217,31 @@ async function enter(cred) {
   if (new URLSearchParams(location.search).get("paid")) pollPaid();
 }
 
+// First visit on the free plan: guess what they sell from the answer they gave when asking for a code, and fill in a starter search
+// (their own city when it's in Canada or the U.S., otherwise Toronto). Only runs once per account, and never over something already typed or saved.
+function guessOffer(sells) {
+  const t = String(sells || "").toLowerCase();
+  if (/photo|video|film/.test(t)) return "photo"; if (/book ?keep|account|admin|assist/.test(t)) return "books"; if (/clean|property|landscap|plumb|hvac/.test(t)) return "services";
+  if (/market|seo|advert|social|brand/.test(t)) return "marketing"; return "web";
+}
+function starterSearch() {
+  if (!isFreeTier() || S.ids.length || store.get("starter", false) || $("where").value.trim() || $("keyword").value.trim()) return;
+  store.set("starter", true);
+  const g = S.session.geo, offer = offerById(profile().offerId);
+  const country = g ? g.country : "ca", city = g ? g.city : "Toronto", kw = offer.scan ? "restaurants" : "small business";
+  $("country").value = country; fillRegions(); $("where").value = city; $("keyword").value = kw;
+  $("keyword").dispatchEvent(new Event("input"));
+  say(`Your first search is ready: ${kw} in ${city}. Press Find businesses, or change it to your own market first.`);
+}
+// After the free search: scan the first 3 businesses that have a website, so the report is on screen without them having to find the button. Once per account.
+async function autoScanTop(n = 3) {
+  if (!isFreeTier() || store.get("autoscan", false)) return;
+  const ids = S.ids.filter((id) => S.leads[id] && S.leads[id].website && !S.enrich[id]).slice(0, Math.min(n, Math.max(0, quotaLeft())));
+  if (!ids.length) return; store.set("autoscan", true);
+  say(`Scanning the top ${ids.length} websites for you…`);
+  let ok = 0; await Promise.all(ids.map((id) => enrichLead(id).then(() => { ok++; }).catch(() => {})));
+  if (ok) { say(`Scanned ${ok} website${ok === 1 ? "" : "s"}. Tap a business to see what's costing it customers.`); renderList(); }
+}
 // ---------- search form
 function initForm() {
   const ctry = $("country"); Object.values(COUNTRIES).forEach((c) => ctry.append(h("option", { value: c.code }, c.name))); ctry.value = "ca";
@@ -402,7 +428,7 @@ async function runServerSearch({ placeIdx, country, where, province, wide, sc, p
     S.ids = j.leads.map((l) => l.id); S.slock = { n: j.locked || 0, srv: true }; store.set("slock", S.slock);
     rescoreAll(); $("results").classList.remove("hidden"); save(); await refreshSession(); renderList(); drawModeNote(place);
     say(j.total ? `${j.total} businesses found in ${place.label}. That's your whole free city search.${j.locked ? ` ${j.locked} more unlock with a plan.` : ""}${j.partial ? " Partial list: the map servers were slow." : ""}` : `Nothing found around ${place.label}, so this search wasn't counted.`);
-    if (!j.total) drawNudge(0, plan, sc); else showUpgrade(j.locked ? "locked" : "widen");
+    if (!j.total) drawNudge(0, plan, sc); else { showUpgrade(j.locked ? "locked" : "widen"); autoScanTop(3).catch(() => {}); }
   } catch (e) { say(String((e && e.message) || e), true); }
   finally { S.busy = false; $("btnSearch").disabled = false; $("msg").style.minHeight = ""; }
 }

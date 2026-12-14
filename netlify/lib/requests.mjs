@@ -15,6 +15,7 @@ async function store() {
 const hash = (s) => crypto.createHash("sha256").update(String(s)).digest("hex").slice(0, 40);
 export const EMAIL_RE = /^[^\s@<>"',;:()\[\]\\]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
 export const MAX_SENDS = 3, IP_PER_HOUR = 5;
+let CLAIM_WAIT_MS = 250; export const __setClaimWait = (n) => { CLAIM_WAIT_MS = n; }; // tests only
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 export const oneLine = (s, n) => String(s || "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
 
@@ -71,14 +72,21 @@ export async function requestCode({ name, email, offer, bot }, { ip = "", appUrl
     await s.setJSON(ek, { ...prior, sends: prior.sends + 1, lastAt: now.toISOString() });
     return OK;
   }
+  // Two requests for the same new address at the same moment (a double tap, a retry) must make ONE code. The store has no compare-and-set,
+  // so: look for a fresh claim, write ours, wait a beat, and only go on if ours is still the one that is there.
+  const ck = "claim:" + hash(email), oldClaim = await s.get(ck, { type: "json" });
+  if (oldClaim && now - new Date(oldClaim.at) < 60000 && !oldClaim.done) return OK;
+  const token = crypto.randomBytes(8).toString("hex"); await s.setJSON(ck, { token, at: now.toISOString() });
+  await new Promise((r) => setTimeout(r, CLAIM_WAIT_MS));
+  const mine = await s.get(ck, { type: "json" }); if (!mine || mine.token !== token) return OK;
   const cap = Math.max(0, Number(env("AUTO_CODES_PER_DAY")) || 40);
   const dk = "day:" + day, made = ((await s.get(dk, { type: "json" })) || { n: 0 }).n;
-  if (made >= cap) return { status: 503, body: { error: "We're getting a lot of requests today. Yours was received and we'll email you." } };
+  if (made >= cap) { await s.delete(ck); return { status: 503, body: { error: "We're getting a lot of requests today. Yours was received and we'll email you." } }; }
   const limit = Math.max(1, Math.min(100, Math.round(Number(env("AUTO_CODE_LIMIT")) || 5)));
   const c = await createCode({ label: oneLine(`${name} · ${email}`, 60), limit, tier: "free", note: "Auto-issued. Sells: " + offer }, now);
   try { await sendBrevo({ to: email, name, ...subjectFor(c.code) }); }
-  catch { try { await deleteCode(c.code); } catch {} return { status: 502, body: { error: "Couldn't send the email just now. Please try again in a few minutes." } }; }
-  await s.setJSON(ek, { code: c.code, sends: 1, firstAt: now.toISOString(), lastAt: now.toISOString() });
+  catch { try { await deleteCode(c.code); } catch {} await s.delete(ck).catch(() => {}); return { status: 502, body: { error: "Couldn't send the email just now. Please try again in a few minutes." } }; }
+  await s.setJSON(ek, { code: c.code, sends: 1, firstAt: now.toISOString(), lastAt: now.toISOString() }); await s.setJSON(ck, { token, at: now.toISOString(), done: true });
   await s.setJSON(dk, { n: made + 1 });
   return OK;
 }
