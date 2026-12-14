@@ -20,3 +20,14 @@ test("clean site: positive tone; unknown severity is treated as low", () => {
   assert.deepEqual(previewOf({ reachable: true, issueCount: 0, topIssues: [] }, T), { tone: "good", text: "No major problems on their homepage" });
   assert.equal(previewOf({ reachable: true, issueCount: 2, topIssues: [issue("nuclear", "Odd")] }, T).tone, "low");
 });
+
+import { previewOf as _prev } from "../public/js/hindsited-bridge.js";
+import { cleanAudit as _clean } from "../netlify/functions/ll-audit.mjs";
+import _test from "node:test";
+import _assert from "node:assert/strict";
+_test("looks score passes through and shows in the preview", () => {
+  const a = _clean({ url: "https://x.ca", reachable: true, issueCount: 1, topIssues: [{ rule: "r", plainEnglish: "Problem", severity: "high" }], looks: { score: 41.4, label: "Looks unfinished", issues: ["Tiny text"] } });
+  _assert.equal(a.looks.score, 41);
+  _assert.match(_prev(a).text, /Looks 41\/100/);
+  _assert.equal(_clean({ url: "https://x.ca" }).looks, null);
+});

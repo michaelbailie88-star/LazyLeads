@@ -56,7 +56,8 @@ export function previewOf(a, now = Date.now()) {
   const n = a.issueCount || (a.topIssues || []).length, top = badges(a, 1)[0];
   const speed = a.mobileSpeedScore != null ? `Phone speed ${a.mobileSpeedScore}/100` : waitingForSpeed(a, now) ? "Phone speed coming" : "";
   const head = n && top ? `${n} problem${n === 1 ? "" : "s"}: ${top.label}` : n ? `${n} problem${n === 1 ? "" : "s"} found` : "No major problems on their homepage";
-  return { tone: n && top ? top.severity : n ? "low" : "good", text: [head, speed].filter(Boolean).join(" · ") };
+  const looks = a.looks ? `Looks ${a.looks.score}/100` : "";
+  return { tone: n && top ? top.severity : n ? "low" : "good", text: [head, speed, looks].filter(Boolean).join(" · ") };
 }
 // One line under the heading: what was checked and when.
 export function summaryLine(a, now = Date.now()) {
@@ -84,6 +85,7 @@ export function renderAudit(a, { h, link, state, onRun, now = Date.now() }) {
   const list = badges(a);
   if (list.length) kids.push(h("div", { class: "hs-badges" }, list.map((b) => h("div", { class: "hs-badge " + b.severity, title: b.hook }, h("span", { class: "hs-sev" }, b.severity === "high" ? "Fix now" : b.severity === "medium" ? "Fix soon" : "Worth fixing"), h("span", {}, b.label)))));
   else if (a.reachable !== false) kids.push(h("div", { class: "find good" }, "HindSited found nothing major on their homepage."));
+  if (a.looks) kids.push(h("div", { class: "hs-looks" }, h("b", {}, "How their site looks: " + a.looks.score + "/100 · " + a.looks.label), a.looks.issues && a.looks.issues.length ? h("span", {}, " " + a.looks.issues.join(" · ")) : null));
   const full = fullScanLink(a);
   kids.push(h("div", { class: "actions" },
     full ? link(full, "Run Full 25-Page Mobile Audit on HindSited →", { class: "btn sm primary" }) : null,

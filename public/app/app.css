@@ -529,3 +529,4 @@ dl.kv dd .tag{background:rgba(17,26,20,.08);color:var(--D-ink)}
 /* the plan cards are white inside the dark upgrade panel: keep their own text dark (the panel's light-text rule was hiding it) */
 .upgrade .plan :where(h3,.price,ul,li,p,div){color:var(--ink)}
 .upgrade .plan .price small{color:var(--muted)}
+.hs-looks{margin:8px 0;font-size:14px;padding:8px 10px;border-radius:8px;background:#f4f1e8}.hs-looks span{color:#5a5f6a}

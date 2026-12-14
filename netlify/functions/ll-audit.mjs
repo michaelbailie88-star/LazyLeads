@@ -30,6 +30,7 @@ export function cleanAudit(d) {
       rule: str(i && i.rule, 40), category: str(i && i.category, 30), severity: SEVERITIES.includes(i && i.severity) ? i.severity : "low",
       plainEnglish: str(i && i.plainEnglish, 160), evidence: str(i && i.evidence, 160), emailHook: str(i && i.emailHook, 400),
     })).filter((i) => i.rule && i.plainEnglish),
+    looks: d.looks && Number.isFinite(d.looks.score) ? { score: num(d.looks.score), label: str(d.looks.label, 30), issues: (Array.isArray(d.looks.issues) ? d.looks.issues : []).slice(0, 3).map((x) => str(x, 100)).filter(Boolean) } : null,
     issueCount: Number.isFinite(d.issueCount) ? d.issueCount : 0,
     fullScanUrl: /^https:\/\/(?:www\.)?hindsited\.com\//i.test(full) ? full : "",
     checkedAt: str(d.checkedAt, 40), cached: d.cached === true,
