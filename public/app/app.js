@@ -4,7 +4,7 @@ import { socialUrl, presenceOf, tally, matchesPresence, PRESENCE_FILTERS } from 
 import { geocode, overpassTiled, nominatimFallback, bigTowns, fetchTowns, parseElements, normName } from "../js/osm.js";
 import { scoreLead, markMultiLocation, hostOf, TIER_ORDER, siteFindings, SCORE_WEIGHTS, TIER_CUTS } from "../js/score.js";
 import { buildEmail, callScript, hindsitedLink } from "../js/email.js";
-import { composeOutreach, composeLinks, proofFromAudit } from "../js/email-composer.js";
+import { composeOutreach, gmailUrl, outlookUrl, proofFromAudit } from "../js/email-composer.js";
 import { buildSocialMessage, assessSocial, NETWORKS } from "../js/social-message.js";
 import { buildMockup, mockupAvailable } from "../js/mockup.js";
 import { exportCsv as crmCsv, PRESETS as CSV_PRESETS } from "../js/crm-export.js";
@@ -961,7 +961,11 @@ function drawMail() {
   const warnBox = h("div", { class: "checks", "aria-live": "polite" }, warnNodes(a)), gated = [];
   const gate = (b) => { gated.push(b); return b; };
   // the subject or the finished text changed: run the legal checks again, and lock the send buttons if something now blocks
-  const recheck = () => { c.a = assessFor({ ...ctx, subject: c.r.subject, text: c.r.text }); warnBox.replaceChildren(...warnNodes(c.a)); gated.forEach((b) => { b.disabled = !c.a.allowed; }); };
+  const sentBtn = h("button", { type: "button", class: "lime", onclick: markSent }, "I sent it");
+  // "I sent it" unlocks only after the email was copied or a compose window was opened, so a send can't be logged by accident
+  const syncSent = () => { sentBtn.disabled = !c.a.allowed || !c.touched; };
+  const recheck = () => { c.a = assessFor({ ...ctx, subject: c.r.subject, text: c.r.text }); warnBox.replaceChildren(...warnNodes(c.a)); gated.forEach((b) => { b.disabled = !c.a.allowed; }); syncSent(); };
+  c.sync = (k) => { if (k) c.touched = true; const done = c.done = c.done || {}; if (k === "body" || k === "to" || k === "subj") done[k] = 1; syncSent(); ["to", "subj", "body"].forEach((x) => { const e = $("sheetBody").querySelector("[data-step=" + x + "]"); if (e) e.classList.toggle("done", !!done[x]); }); };
   const per = h("textarea", { rows: 2, placeholder: "Optional: one personal line, e.g. “Loved the new patio photos.”" }); per.value = c.personal;
   per.addEventListener("input", () => { c.personal = per.value; clearTimeout(drawMail.t); drawMail.t = setTimeout(() => { const f = $("sheetBody").querySelector("iframe"); if (f) { const b = composeOutreach({ lead: l, enrich: en, scored: s, profile: profile(), reportUrl: m.reportUrl || "", personalLine: c.personal, basis: a.basis, to: [c.to], now: new Date(), audit: S.audit[id] || null, followUp: followOf(id), notices }); if (cleanSubj(c.subject)) b.subject = cleanSubj(c.subject); c.r = b; f.srcdoc = frame(b.html); recheck(); } }, 250); });
   // optional: the user's own free AI key (kept in this browser) drafts ONE opening line. Never the subject, address or opt-out.
@@ -975,41 +979,57 @@ function drawMail() {
     per.value = r.line; per.dispatchEvent(new Event("input")); toast("Added. Read it and edit it before you send.");
   } }, "Write with AI") : null;
   const aiRow = h("div", { class: "airow" }, aiBtn, h("span", { class: "fine" }, aiProv ? `Uses your ${AI[aiProv].label} key. Only the business's public details are sent. Read the line before you send.` : "Want a first draft of this line? Add a free AI key in Settings."));
+  const done = c.done || {};
+  const step = (key, n, title, ...kids) => h("div", { class: "mstep" + (done[key] ? " done" : ""), "data-step": key }, h("div", { class: "mn" }, h("i", {}, String(n)), title), ...kids);
+  const copyBtn = (label, fn) => gate(h("button", { type: "button", class: "primary", disabled: !a.allowed, onclick: fn }, label));
   $("sheetBody").replaceChildren(
-    h("div", { class: "sh-head" }, h("div", {}), h("div", {}, h("h2", { id: "sheetTitle" }, "Email " + l.name), h("div", { class: "fine" }, "Review, then copy into Gmail")), h("button", { class: "x", type: "button", "aria-label": "Close", onclick: closeSheet }, "✕")),
+    h("div", { class: "sh-head" }, h("div", {}), h("div", {}, h("h2", { id: "sheetTitle" }, "Email " + l.name), h("div", { class: "fine" }, "Open Gmail or Outlook, then paste once")), h("button", { class: "x", type: "button", "aria-label": "Close", onclick: closeSheet }, "✕")),
     h("div", { class: "tp" },
       warnBox,
-      h("label", {}, "To", to), h("label", {}, "Subject", subj), h("label", {}, "Your personal line", per), aiRow,
-      h("iframe", { class: "prev", sandbox: "", title: "Email preview", srcdoc: frame(r.html) }),
+      step("to", 1, "Send to", h("div", { class: "mrow" }, to, copyBtn("Copy", () => copyPart("to", c.to)))),
+      step("subj", 2, "Subject", h("div", { class: "mrow" }, subj, copyBtn("Copy", () => copyPart("subj", c.r.subject)))),
+      step("body", 3, "The designed email",
+        h("iframe", { class: "prev", sandbox: "", title: "Email preview", srcdoc: frame(r.html) }),
+        h("div", { class: "mrow" }, copyBtn("Copy email (with design)", () => copyMail()))),
+      h("p", { class: "fine" }, "Fastest: tap Open Gmail or Open Outlook. It copies the whole designed email, then opens a new message with the address and subject already filled in. Tap the message body and paste once (Cmd/Ctrl+V, or long-press then Paste on a phone)."),
+      h("div", { class: "actions" },
+        gate(h("button", { type: "button", class: "primary", disabled: !a.allowed, onclick: () => openCompose("gmail") }, "Open Gmail")),
+        gate(h("button", { type: "button", disabled: !a.allowed, onclick: () => openCompose("outlook") }, "Open Outlook")),
+        gate(h("button", { type: "button", class: "ghost", disabled: !a.allowed, onclick: () => openCompose("outlookPersonal") }, "Outlook.com (personal)"))),
+      h("label", {}, "Your personal line", per), aiRow,
       r.proof ? h("div", { class: "warn ok" }, "Proof in this email (from HindSited): " + r.proof.issue.plainEnglish) : null,
       h("p", { class: "fine" }, "Why they're getting it: " + r.reason),
       h("div", { class: "actions" },
-        gate(h("button", { type: "button", class: "primary", disabled: !a.allowed, onclick: copyMail }, "Copy email")),
-        gate(h("button", { type: "button", disabled: !a.allowed, onclick: () => openCompose("gmail") }, "Open in Gmail")),
-        gate(h("button", { type: "button", disabled: !a.allowed, onclick: () => openCompose("outlook") }, "Open in Outlook")),
-        gate(h("button", { type: "button", class: "ghost", disabled: !a.allowed, onclick: () => openCompose("outlookPersonal") }, "Outlook.com (personal)")),
-        gate(h("button", { type: "button", class: "lime", disabled: !a.allowed, onclick: markSent }, "I sent it")),
+        sentBtn,
         h("button", { type: "button", class: "ghost", onclick: () => { S.mail = null; drawSheet(); } }, "Back"))));
+  syncSent();
   $("sheetBody").querySelector(".x").focus({ preventScroll: true });
 }
 const frame = (html) => `<!doctype html><meta charset="utf-8"><body style="margin:0">${html}</body>`;
-// Compose links carry the plain-text version. If it's too long for a link, optional sections are left out (never the
-// opt-out or your address); if it still won't fit, the user is sent to Copy email instead.
+// One tap does two things at once: copies the whole designed email, then opens a compose window with the address and
+// subject already filled in. Gmail and Outlook only accept plain text through a link, so the body is left empty and the
+// designed email is pasted in once. Both calls start inside the tap, which is what browsers and phones require.
+const clipWrite = (r) => {
+  if (window.ClipboardItem) return navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([r.html], { type: "text/html" }), "text/plain": new Blob([r.text], { type: "text/plain" }) })]);
+  return navigator.clipboard.writeText(r.text);
+};
 function openCompose(kind) {
   const c = S.mail; if (!c || !c.a || !c.a.allowed) return;
-  const L = composeLinks({ to: c.to, subject: c.r.subject, text: c.r.text })[kind];
-  if (!L.fits) { toast("This email is too long for a compose link. Use Copy email instead."); return; }
-  window.open(L.url, "_blank", "noopener");
-  if (L.trimmed.length) toast("Opened without: " + L.trimmed.join(", ") + " (too long for a link). Copy email keeps everything.");
+  const subject = String(c.r.subject || "").replace(/[\r\n]+/g, " ").trim().slice(0, 200);
+  const url = kind === "gmail" ? gmailUrl(c.to, subject, "") : outlookUrl(c.to, subject, "", { personal: kind === "outlookPersonal" });
+  let p; try { p = clipWrite(c.r); } catch { p = Promise.reject(new Error("blocked")); }
+  window.open(url, "_blank", "noopener");
+  const name = kind === "gmail" ? "Gmail" : "Outlook";
+  p.then(() => { if (S.mail === c) c.sync("body"); toast("Designed email copied. In " + name + ", tap the message body and paste."); })
+   .catch(() => { if (S.mail === c) c.sync(""); toast("Couldn't copy automatically. Come back and tap Copy email (with design), then paste."); });
+}
+async function copyPart(key, text) {
+  const c = S.mail; if (!c || !c.a || !c.a.allowed) return;
+  try { await navigator.clipboard.writeText(String(text || "")); c.sync(key); toast("Copied. Paste it into Gmail."); } catch { toast("Copy blocked by the browser. Select the text and copy it."); }
 }
 async function copyMail() {
-  if (!S.mail.a || !S.mail.a.allowed) return;
-  const r = S.mail.r;
-  try {
-    if (window.ClipboardItem) await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([r.html], { type: "text/html" }), "text/plain": new Blob([r.text], { type: "text/plain" }) })]);
-    else await navigator.clipboard.writeText(r.text);
-    toast("Copied. Paste into a new Gmail message.");
-  } catch { toast("Copy blocked by the browser. Use Open in Gmail."); }
+  const c = S.mail; if (!c || !c.a || !c.a.allowed) return;
+  try { await clipWrite(c.r); c.sync("body"); toast("Designed email copied. Paste it into the message body."); } catch { toast("Copy blocked by the browser. Use Open Gmail, then paste."); }
 }
 function markSent() {
   const c = S.mail, id = c.id, l = S.leads[id], m = S.meta[id] || {};

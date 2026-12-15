@@ -530,3 +530,12 @@ dl.kv dd .tag{background:rgba(17,26,20,.08);color:var(--D-ink)}
 .upgrade .plan :where(h3,.price,ul,li,p,div){color:var(--ink)}
 .upgrade .plan .price small{color:var(--muted)}
 .hs-looks{margin:8px 0;font-size:14px;padding:8px 10px;border-radius:8px;background:#f4f1e8}.hs-looks span{color:#5a5f6a}
+/* email sheet: numbered copy steps */
+.mstep{background:#fff;border:1.5px solid var(--D-mintb,#C9E3C6);border-radius:14px;padding:12px;margin:10px 0}
+.mstep.done{background:var(--D-mint,#E4F2E1)}
+.mstep .mn{display:flex;align-items:center;gap:8px;font-weight:800;font-size:.92rem;color:var(--D-ink,#0E1A0C)}
+.mstep .mn i{font-style:normal;width:24px;height:24px;border-radius:50%;background:#0E1A0C;color:var(--lime,#ACFC04);display:grid;place-items:center;font-size:.8rem}
+.mstep.done .mn i{background:#157F3B;color:#fff}
+.mstep.done .mn::after{content:"Copied";margin-left:auto;font-size:.78rem;font-weight:700;color:#157F3B}
+.mrow{display:flex;gap:8px;align-items:center;margin-top:8px}.mrow>input,.mrow>select{flex:1;min-width:0}.mrow>button{flex:none}
+.mstep .prev{margin:8px 0 0}.mstep .mrow>button:only-child{flex:1}
