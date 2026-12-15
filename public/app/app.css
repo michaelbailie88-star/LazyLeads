@@ -567,3 +567,13 @@ dl.kv dd .tag{background:rgba(17,26,20,.08);color:var(--D-ink)}
 @keyframes hgtop{0%{transform:scaleY(1)}78%,100%{transform:scaleY(0)}}
 @keyframes hgbot{0%{transform:scaleY(0)}78%,100%{transform:scaleY(1)}}
 @media (prefers-reduced-motion:reduce){.pr-chip .hgf,.pr-chip .hgt,.pr-chip .hgb{animation:none}}
+
+/* home-screen tutorial video */
+.tut{background:#fff;border:1.5px solid #D5DCCF;border-radius:14px;overflow:hidden;margin-bottom:12px;color:#111A14}
+.tut summary{list-style:none;display:flex;align-items:center;gap:10px;padding:10px 12px;cursor:pointer;font-weight:800;font-size:.92rem;min-height:48px}
+.tut summary::-webkit-details-marker{display:none}
+.tut-pl{width:30px;height:30px;border-radius:50%;background:#111A14;color:#E8D93A;display:grid;place-items:center;font-size:.8rem;flex:none}
+.tut-tm{margin-left:auto;font-size:.76rem;font-weight:700;color:#4C5B50;background:#EEF2EC;border-radius:99px;padding:3px 9px;white-space:nowrap}
+.tut-body{padding:0 12px 12px}
+.tut-vid{display:block;width:62%;max-width:300px;margin:0 auto;border-radius:12px;background:#000;aspect-ratio:9/16}
+.tut-steps{margin:10px 0 0;padding-left:20px;font-size:.84rem;color:#2A3A2E;line-height:1.5}
