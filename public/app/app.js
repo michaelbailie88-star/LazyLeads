@@ -984,7 +984,7 @@ function drawMail() {
   const copyBtn = (label, fn) => gate(h("button", { type: "button", class: "primary", disabled: !a.allowed, onclick: fn }, label));
   $("sheetBody").replaceChildren(
     h("div", { class: "sh-head" }, h("div", {}), h("div", {}, h("h2", { id: "sheetTitle" }, "Email " + l.name), h("div", { class: "fine" }, "Open Gmail or Outlook, then paste once")), h("button", { class: "x", type: "button", "aria-label": "Close", onclick: closeSheet }, "✕")),
-    h("div", { class: "tp" },
+    h("div", { class: "tp mail" },
       warnBox,
       step("to", 1, "Send to", h("div", { class: "mrow" }, to, copyBtn("Copy", () => copyPart("to", c.to)))),
       step("subj", 2, "Subject", h("div", { class: "mrow" }, subj, copyBtn("Copy", () => copyPart("subj", c.r.subject)))),
@@ -995,7 +995,7 @@ function drawMail() {
       h("div", { class: "actions" },
         gate(h("button", { type: "button", class: "primary", disabled: !a.allowed, onclick: () => openCompose("gmail") }, "Open Gmail")),
         gate(h("button", { type: "button", disabled: !a.allowed, onclick: () => openCompose("outlook") }, "Open Outlook")),
-        gate(h("button", { type: "button", class: "ghost", disabled: !a.allowed, onclick: () => openCompose("outlookPersonal") }, "Outlook.com (personal)"))),
+        gate(h("button", { type: "button", class: "ghost", disabled: !a.allowed, onclick: () => openCompose("outlookPersonal") }, "Outlook.com"))),
       h("label", {}, "Your personal line", per), aiRow,
       r.proof ? h("div", { class: "warn ok" }, "Proof in this email (from HindSited): " + r.proof.issue.plainEnglish) : null,
       h("p", { class: "fine" }, "Why they're getting it: " + r.reason),

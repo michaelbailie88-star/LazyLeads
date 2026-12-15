@@ -539,3 +539,15 @@ dl.kv dd .tag{background:rgba(17,26,20,.08);color:var(--D-ink)}
 .mstep.done .mn::after{content:"Copied";margin-left:auto;font-size:.78rem;font-weight:700;color:#157F3B}
 .mrow{display:flex;gap:8px;align-items:center;margin-top:8px}.mrow>input,.mrow>select{flex:1;min-width:0}.mrow>button{flex:none}
 .mstep .prev{margin:8px 0 0}.mstep .mrow>button:only-child{flex:1}
+/* email sheet: compact, refined buttons */
+.tp.mail button{min-height:32px;padding:.25em .95em;font-size:.82rem;font-weight:700;letter-spacing:.01em;border-radius:999px;border-width:1.5px;box-shadow:none}
+.tp.mail .mrow>button{min-width:64px}
+.tp.mail .mstep .mrow>button:only-child{min-height:36px;font-size:.86rem}
+.tp.mail .actions{gap:6px;margin:10px 0}
+.tp.mail button.ghost{text-decoration:none;background:transparent;color:inherit;border:1.5px solid #B9C4B0}
+.tp.mail button.lime{box-shadow:0 1px 0 #7CB000}
+.tp.mail .mstep input,.tp.mail .mstep select{min-height:36px;padding:.35em .75em;font-size:.88rem}
+.tp.mail .mstep{padding:10px 12px}.tp.mail .mn{font-size:.86rem}
+.tp.mail .fine{font-size:.78rem}
+/* toast: smaller, tidier */
+.toast{padding:.5em 1em;font-size:.84rem;font-weight:600;line-height:1.35;border-radius:12px;max-width:min(86vw,340px)}
