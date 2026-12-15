@@ -49,6 +49,26 @@ function h(tag, attrs, ...kids) {
 const link = (href, text, extra = {}) => h("a", { href, target: "_blank", rel: "noopener noreferrer", ...extra }, text);
 function toast(t) { const el = $("toast"); el.textContent = t; el.classList.remove("hidden"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.add("hidden"), 2800); }
 // While a search runs this line is rewritten twice a second: it may grow but never shrink, so nothing below it jumps (reset when the search ends).
+const HOURGLASS = '<svg class="hg" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><g class="hgf"><path d="M6 2h12M6 22h12" stroke="#000" stroke-width="2" stroke-linecap="round"/><path d="M7 2v4.5c0 2 2.2 3.6 5 5.5-2.8 1.9-5 3.5-5 5.5V22M17 2v4.5c0 2-2.2 3.6-5 5.5 2.8 1.9 5 3.5 5 5.5V22" fill="none" stroke="#000" stroke-width="1.8" stroke-linejoin="round"/><path class="hgt" d="M8.6 5.5h6.8c-.3 1.6-1.9 2.8-3.4 4.2-1.5-1.4-3.1-2.6-3.4-4.2z" fill="#000"/><path class="hgb" d="M8.4 20.2h7.2c-.4-1.6-2-2.6-3.6-3.6-1.6 1-3.2 2-3.6 3.6z" fill="#000"/></g></svg>';
+// Live search status: plain head line, then a light-blue timer chip (flipping hourglass) and a yellow count chip.
+// The chips are built once and only their numbers change, so the hourglass animation isn't restarted every tick.
+function sayProgress(head, sec, lim, n) {
+  const m = $("msg"); if (!S.busy) m.style.minHeight = "";
+  if (!m.querySelector(".pr-t")) {
+    m.textContent = ""; m.className = "msg";
+    const h1 = document.createElement("span"); h1.className = "pr-h";
+    const row = document.createElement("span"); row.className = "pr-row";
+    const t = document.createElement("span"); t.className = "pr-chip pr-t"; t.innerHTML = HOURGLASS + '<b class="pr-s"></b><span class="pr-l"></span>';
+    const f = document.createElement("span"); f.className = "pr-chip pr-f"; f.innerHTML = '<b class="pr-n"></b><span class="pr-w"></span>';
+    row.append(t, f); m.append(h1, row);
+  }
+  m.querySelector(".pr-h").textContent = head;
+  m.querySelector(".pr-s").textContent = sec + "s";
+  m.querySelector(".pr-l").textContent = lim ? " of " + lim + "s max" : "";
+  m.querySelector(".pr-n").textContent = String(n);
+  m.querySelector(".pr-w").textContent = " business" + (n === 1 ? "" : "es") + " found";
+  if (S.busy) m.style.minHeight = Math.max(parseFloat(m.style.minHeight) || 0, m.offsetHeight) + "px";
+}
 function say(t, err) { const m = $("msg"); if (!S.busy) m.style.minHeight = ""; m.textContent = t || ""; m.className = "msg" + (err ? " err" : ""); if (S.busy) m.style.minHeight = Math.max(parseFloat(m.style.minHeight) || 0, m.offsetHeight) + "px"; }
 function download(name, text, type = "text/csv") {
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name;
@@ -355,7 +375,7 @@ async function runSearch(placeIdx = 0) {
     const oldIds = ((cacheAll[ck] && cacheAll[ck].ids) || []).filter((id) => S.leads[id]); let keepOld = oldIds.length > 0;
     if (oldIds.length) { S.ids = oldIds.slice(); $("results").classList.remove("hidden"); renderList(); }
     const t0 = Date.now(); let found = 0;
-    const tick = () => say(`Searching ${place.label} for ${plan.label.toLowerCase()}… ${found} business${found === 1 ? "" : "es"} found so far · ${Math.round((Date.now() - t0) / 1000)}s of ${limitSec(wide, sc)}s max`);
+    const tick = () => sayProgress(`Searching ${place.label} for ${plan.label.toLowerCase()}…`, Math.round((Date.now() - t0) / 1000), limitSec(wide, sc), found);
     tick(); const timer = setInterval(tick, 500);
     const stopCtl = new AbortController(); const cityFallback = !wide && scope.mode === "area"; let towns = [];
     const townsP = cityFallback ? Promise.resolve([]) : fetchTowns({ place, scope, wide }, { signal: stopCtl.signal, rich: true }).then((t) => { towns = t; return t; }).catch(() => []);
@@ -416,7 +436,7 @@ async function runServerSearch({ placeIdx, country, where, province, wide, sc, p
       await new Promise((r) => setTimeout(r, 1500));
       const r = await fetch("/api/ll-search-status", { method: "POST", headers: headers(), body: JSON.stringify({ action: "get" }) }).catch(() => null);
       j = r && r.ok ? await r.json().catch(() => null) : null; if (!j) continue;
-      if (j.status === "running") say(`Searching ${place.label} for ${plan.label.toLowerCase()}… ${j.found || 0} found so far · ${Math.round((Date.now() - t0) / 1000)}s`);
+      if (j.status === "running") sayProgress(`Searching ${place.label} for ${plan.label.toLowerCase()}…`, Math.round((Date.now() - t0) / 1000), 0, j.found || 0);
       else if (j.status === "none") { if (Date.now() - t0 > 20000) break; }
       else break;
     }
