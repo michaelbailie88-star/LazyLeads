@@ -1347,6 +1347,3 @@ function init() {
 }
 init();
 window.__LL = { S, runSearch, openCard, enter }; // handy for tests
-
-// tutorial video: stop playing when the card is closed
-{ const d = document.getElementById("tut"), v = document.getElementById("tutVid"); if (d && v) d.addEventListener("toggle", () => { if (!d.open) v.pause(); }); }

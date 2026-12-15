@@ -111,6 +111,13 @@ a{text-decoration:none}
  .plans .pr{font-size:52px}.card.access{padding:24px}.card.access h2{font-size:32px}
  .ftr{padding:28px 20px 24px}
 }
+.how{display:flex;flex-wrap:wrap;gap:34px;align-items:flex-start;padding:0 16px}
+.how-v{flex:0 0 260px;max-width:100%;margin:0}
+.how-v video{display:block;width:100%;aspect-ratio:9/16;border-radius:16px;background:#000;box-shadow:0 10px 30px rgba(10,36,21,.25)}
+.how-v figcaption{margin-top:8px;font-size:13px;font-weight:600;color:#46574B;text-align:center}
+.how .steps{flex:1 1 380px;min-width:0}
+.how .steps li{flex:1 1 calc(50% - 20px)}
+@media(max-width:700px){.how .steps li{flex-basis:100%}.how{gap:22px}.how-v{flex:0 0 auto;width:240px;margin:0 auto}}
 </style>
 </head>
 <body>
@@ -144,12 +151,13 @@ a{text-decoration:none}
  <section class="sec first" id="steps">
   <div class="in"><div class="kick">How it works</div>
   <h2>Four steps from <span class="mark2">search to sent</span></h2></div>
-  <ol class="steps" style="padding:0 16px">
+  <div class="how"><figure class="how-v"><video id="howVid" controls playsinline preload="none" poster="/video/how-it-works-poster.jpg" aria-label="Step by step: search a city, scan a site with HindSited, then write the email"><source src="/video/how-it-works.mp4" type="video/mp4"></video><figcaption>Watch it work &middot; 55 sec</figcaption></figure>
+  <ol class="steps" style="padding:0">
    <li><span class="n">1</span><h3>Search</h3><p>Type a city and what kind of business you want. "Bakeries", "plumbers", "small business", it all works.</p></li>
    <li><span class="n">2</span><h3>See who's worth it</h3><p>Every business gets a score and a plain-English breakdown: how easy they are to reach, what they're missing, and whether now is a good time.</p></li>
    <li><span class="n">3</span><h3>Check the proof</h3><p>LazyLeads scans each site with HindSited and lists what's costing them customers.</p></li>
    <li><span class="n">4</span><h3>Send, then follow up</h3><p>A designed email in your logo and colours, copied into your own inbox. Track who you've contacted and get follow-up drafts when it's time.</p></li>
-  </ol>
+  </ol></div>
  </section>
 
  <section class="sec" id="features">
