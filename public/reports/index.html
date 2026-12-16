@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png"><link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+<title>Local website market reports | LazyLeads</title>
+<meta name="description" content="How local business websites are really doing, city by city and trade by trade. Anonymous totals from free HindSited website checks. No business is ever named.">
+<link rel="canonical" href="https://lazyleads.net/reports/">
+<link rel="stylesheet" href="/ds.css">
+<style>
+ body{background:#0E1A0C}
+ header.top{padding:16px 0;border-bottom:3px solid var(--lime);background:linear-gradient(90deg,#0E1A0C,#223620)}
+ header.top .wrap{display:flex;align-items:center;justify-content:space-between;gap:12px}
+ .brand{display:inline-flex;align-items:center;gap:10px;font-weight:800;letter-spacing:-.02em;font-size:1.15rem;color:#fff;text-decoration:none}.brand b{color:var(--lime)}
+ .doc{max-width:760px;margin:28px auto 60px}.doc h1{margin:0 0 6px}.doc .lead{margin:0 0 18px}
+ .mk{border:1px solid var(--line);border-radius:16px;padding:18px;margin:14px 0;background:#fff}
+ .mk .kick{font-size:.78rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#4E5A47}
+ .mk h2{margin:.2em 0 .1em;font-size:1.4rem}
+ .mk .big{font-size:2.6rem;font-weight:900;line-height:1;color:#B42318;margin:.4em 0 0}
+ .mk .row{display:flex;gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid #eee}.mk .row:last-of-type{border:0}
+ .mk .row .n{min-width:3.4em;font-size:1.5rem;font-weight:900;color:#B42318}
+ .mk .meth{font-size:.82rem;color:#4E5A47;margin:.8em 0}
+ .empty{border:2px dashed var(--line);border-radius:16px;padding:18px;background:#fff}
+ html{overflow-x:clip}
+</style></head><body>
+<header class="top"><div class="wrap"><a class="brand" href="/"><img src="/img/mark.png" alt="" width="30" height="30"><span>Lazy<b>Leads</b></span></a><a class="btn" href="/app/">Open LazyLeads</a></div></header>
+<main class="wrap"><article class="card doc">
+<h1>Local website market reports</h1>
+<p class="lead">How local business websites are really doing, city by city and trade by trade. These are anonymous totals from free HindSited website checks. A report appears only once it covers at least 100 different websites, and no business is ever named.</p>
+<div id="out" aria-live="polite"><p class="fine">Loading…</p></div>
+<p class="fine"><a href="/privacy.html">How these totals are made and what we keep</a></p>
+</article></main>
+<script>
+(function(){
+  var out=document.getElementById("out");
+  function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]});}
+  function month(m){try{return new Date(m+"-15T12:00:00").toLocaleDateString("en-CA",{month:"long",year:"numeric"});}catch(e){return m;}}
+  function cat(c){c=String(c||'local businesses').trim();return /^[A-Z]{2,}/.test(c)?c:c.toLowerCase();}
+  function card(m){
+    var where=esc(m.city)+(m.region?", "+esc(m.region):""), h='<section class="mk"><div class="kick">Market report · '+esc(month(m.month))+'</div><h2>We checked the websites of '+m.sites+' '+esc(cat(m.category))+' in '+where+'.</h2>';
+    if(m.pctSeriousProblem!=null)h+='<div class="big">'+m.pctSeriousProblem+'%</div><div class="fine">have at least one serious problem on their homepage</div>';
+    var rows=[];
+    if(m.pctThreePlus!=null)rows.push([m.pctThreePlus+"%","have three or more problems on their homepage"]);
+    if(m.pctSlowOnPhones!=null)rows.push([m.pctSlowOnPhones+"%","score under 50 out of 100 for speed on a phone"]);
+    (m.common||[]).forEach(function(c){rows.push([c.pct+"%",esc(c.label)+" (among their top problems)"]);});
+    rows.forEach(function(r){h+='<div class="row"><div class="n">'+r[0]+'</div><div>'+r[1]+'</div></div>';});
+    if(m.avgIssues!=null)h+='<p class="fine">On average, '+m.avgIssues+' problems per site.</p>';
+    h+='<p class="meth">Method: the homepage of each site was checked by HindSited. Counts only. No business is named.</p><a class="btn primary" href="https://hindsited.com/">Check your own site, free</a></section>';
+    return h;
+  }
+  fetch("/api/ll-market",{headers:{accept:"application/json"}}).then(function(r){return r.ok?r.json():Promise.reject();}).then(function(j){
+    var list=(j&&j.markets)||[];
+    out.innerHTML=list.length?list.map(card).join(""):'<div class="empty"><b>The first reports are on the way.</b><p class="fine">A report is published once a city and type of business reaches 100 checked websites, so no thin numbers go out. Check back soon.</p></div>';
+  }).catch(function(){out.innerHTML='<div class="empty"><b>The reports could not load right now.</b><p class="fine">Please try again in a minute.</p></div>';});
+})();
+</script>
+</body></html>

@@ -6,6 +6,7 @@
 import { authorize, quotaLeft, recordUse, scannedRecently, J } from "../lib/access.mjs";
 import { normalizeUrl } from "../lib/guard.mjs";
 import { withPartner, isEmail } from "../lib/partner.mjs";
+import { recordMarket } from "../lib/market.mjs";
 
 const env = (k) => (typeof Netlify !== "undefined" && Netlify.env ? Netlify.env.get(k) : process.env[k]) || "";
 export const hindsitedBase = () => (env("HINDSITED_BASE") || "https://hindsited.com").replace(/\/+$/, "");
@@ -63,6 +64,8 @@ export default async (req) => {
   const res = await askHindsited(u.href);
   if (!res.ok) return J({ error: res.error }, res.status);
   const out = { ...res.audit, charged: !free };
+  // anonymous market totals (city + type of business, counts only; see lib/market.mjs). Only when the app says which market this lead is in.
+  if (body && body.market && typeof body.market === "object" && (auth.role === "user" || auth.role === "owner")) await recordMarket({ city: body.market.city, region: body.market.region, cat: body.market.cat }, u.hostname, res.audit);
   // Hot Lead alert: if the user asked to be told when the prospect opens the report, sign the link for this one website.
   const notify = body && typeof body.notify === "string" ? body.notify.trim() : "";
   if (notify && isEmail(notify) && out.fullScanUrl) { const signed = withPartner(out.fullScanUrl, { to: notify, biz: body.biz, secret: env("LAZYLEADS_SHARED_SECRET") }); out.partnerLink = signed !== out.fullScanUrl; out.fullScanUrl = signed; }

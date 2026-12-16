@@ -19,7 +19,7 @@ const FONT = "Arial,Helvetica,sans-serif";
 // proof (optional, from email-composer.js): { hook, link } - one real HindSited finding about their homepage and the link to their free report.
 // It is only used when the sender's offer is about websites (offer.scan), so the email stays relevant to what they sell.
 // notices (optional, from compliance.js): extra footer lines a law needs, e.g. CAN-SPAM's "this is a commercial message" for U.S. businesses.
-export function buildEmail({ lead, enrich, scored, profile, reportUrl = "", personalLine = "", basis = null, to = null, now = new Date(), proof = null, notices = [], followUp = null }) {
+export function buildEmail({ lead, enrich, scored, profile, reportUrl = "", personalLine = "", basis = null, to = null, now = new Date(), proof = null, notices = [], followUp = null, rival = null }) {
   const eff = effective(profile);
   const track = scored.track;
   const siteUrl = (enrich && (enrich.finalUrl || enrich.site)) || lead.website || "";
@@ -50,6 +50,7 @@ export function buildEmail({ lead, enrich, scored, profile, reportUrl = "", pers
 
   if (useScan || hook) paras.push(`I took a look at ${host} while researching ${catPhrase}${where}, and ran it through a free website check (it's called HindSited).`);
   if (hook) paras.push(`One thing stood out: ${hook.replace(/^(Your|There's|There|The|On|When|Something|One|It)\b/, (w) => w.toLowerCase())}`);
+  if (hook && !fu && rival && rival.n >= 2 && rival.worse > 0) paras.push(`I ran the same free check on ${rival.n} other ${catPhrase} nearby too. ${rival.worse === rival.n ? `Yours showed the most issues of the ${rival.n + 1}.` : `Yours showed more issues than ${rival.worse} of them.`}`);
   else if (noSite) paras.push(`I came across ${lead.name}${where} while looking at ${catPhrase} in the area, and I couldn't find a website of your own for it${(lead.facebook || lead.instagram || (enrich && enrich.socials && Object.keys(enrich.socials).length)) ? ", only a social page" : ""}.`);
   else paras.push(`I came across ${lead.name}${where} while looking at ${catPhrase} in the area.`);
   (noSite ? eff.pitchNoSite : eff.pitch).forEach((p) => paras.push(T(p)));

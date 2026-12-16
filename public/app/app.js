@@ -228,6 +228,11 @@ async function enter(cred) {
   if (!S.profile) { S.profile = isOwnerRole() ? ownerProfile() : { ...emptyProfile(), offerId: guessOffer(S.session.sells) }; store.set("profile", S.profile); }
   if (S.filled) { S.filled = false; openSettings(true); toast("Details filled in. Add your address, then save."); }
   $("country").value = senderCountry(profile()); fillRegions(); $("country").dispatchEvent(new Event("change")); // the search starts in the country you send from
+  if (new URLSearchParams(location.search).get("from") === "hindsited") { // sent here by the button on a HindSited report: land on the search
+    const q = new URLSearchParams(location.search); q.delete("from"); history.replaceState(null, "", location.pathname + (q.toString() ? "?" + q : ""));
+    toast("Welcome from HindSited. Pick a city and a type of business, then press Find businesses.");
+    try { $("where").scrollIntoView({ block: "center" }); } catch {}
+  }
   starterSearch(); // first visit on the free plan: the form is already filled in, so it is one tap to the first result
   const had = S.ids.length; S.ids = S.ids.filter((id) => S.leads[id]); // ids whose businesses were never saved can't be shown
   if (S.ids.length < had) { store.set("ids", S.ids); say(`${had - S.ids.length} saved results couldn't be restored (too big for this browser's storage). Search again, with a city or category, for a fresh list.`, true); }
@@ -591,7 +596,7 @@ async function auditLead(id, force) {
   if (S.audit[id] && !force && !waitingForSpeed(S.audit[id])) return S.audit[id];
   const acct = store.get("owner", null);
   S.auditState[id] = "loading"; if (S.open === id) drawSheet();
-  const pr = profile(); const r = await fetchAudit(l.website, { headers: headers(), notify: pr.notifyOpen !== false && isEmailAddr(pr.email) ? pr.email.trim() : "", biz: l.name });
+  const pr = profile(); const r = await fetchAudit(l.website, { headers: headers(), notify: pr.notifyOpen !== false && isEmailAddr(pr.email) ? pr.email.trim() : "", biz: l.name, market: { city: l.city, region: l.province, cat: l.catLabel } });
   if (store.get("owner", null) !== acct) return null; // signed into another account meanwhile
   if (!r.ok) { S.auditState[id] = { error: r.error }; if (r.status === 429) showUpgrade("scans"); if (S.open === id) drawSheet(); return null; }
   delete S.auditState[id];
@@ -602,6 +607,48 @@ async function auditLead(id, force) {
   if (r.audit.speedPending) pollSpeed(id, acct);
   return S.audit[id];
 }
+// ---------- Rival scoreboard: this lead's homepage next to the (up to) 3 nearest businesses of the same type that you already found.
+// Nothing new is searched. Each site not yet checked uses one scan (the same rule as any HindSited check: free if scanned in the last 30 days).
+const RIVAL_KM = 15;
+function kmBetween(a, b) { const R = 6371, r = (d) => d * Math.PI / 180, dLa = r(b.lat - a.lat), dLo = r(b.lon - a.lon), x = Math.sin(dLa / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLo / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)); }
+function rivalsOf(id) {
+  const l = S.leads[id]; if (!l || !l.website || l.lat == null || l.lon == null) return [];
+  return Object.values(S.leads).filter((x) => x && x.id !== id && x.website && x.lat != null && x.lon != null && x.catId === l.catId).map((x) => ({ x, d: kmBetween(l, x) })).filter((o) => o.d <= RIVAL_KM).sort((a, b) => a.d - b.d).slice(0, 3).map((o) => o.x.id);
+}
+const issuesOf = (id) => (S.audit[id] && S.audit[id].reachable !== false && Number.isFinite(S.audit[id].issueCount) ? S.audit[id].issueCount : null);
+function rivalSummary(id) { const r = (S.meta[id] || {}).rival; if (!r || !Number.isFinite(r.mine) || !Array.isArray(r.rivals) || r.rivals.length < 2) return null; return { n: r.rivals.length, worse: r.rivals.filter((x) => x.issues < r.mine).length }; }
+async function runRivals(id) {
+  const ids = [id, ...rivalsOf(id)]; S.rivalUi = S.rivalUi || {}; S.rivalUi[id] = "run"; if (S.open === id) drawSheet();
+  for (const x of ids) { if (issuesOf(x) == null && !(S.audit[x] && S.audit[x].reachable === false)) await auditLead(x).catch(() => {}); }
+  const mine = issuesOf(id), rivals = ids.slice(1).map((x) => ({ id: x, name: S.leads[x].name, issues: issuesOf(x) })).filter((x) => x.issues != null);
+  if (mine == null) S.rivalUi[id] = { error: "Couldn't check this business's site. Try again in a minute." };
+  else if (rivals.length < 2) S.rivalUi[id] = { error: "Fewer than 2 nearby sites could be checked, so there's nothing fair to compare." };
+  else { S.meta[id] = { ...(S.meta[id] || {}), rival: { at: new Date().toISOString(), mine, rivals } }; delete S.rivalUi[id]; save(); }
+  if (S.open === id) drawSheet();
+}
+const catLabelOf = (l) => String(l.catLabel || "businesses").toLowerCase();
+function rivalBlock(id) {
+  const l = S.leads[id]; if (!l || !l.website) return [];
+  const ui = (S.rivalUi || {})[id], res = (S.meta[id] || {}).rival, pool = rivalsOf(id);
+  const ask = () => { S.rivalUi = S.rivalUi || {}; S.rivalUi[id] = "ask"; drawSheet(); };
+  if (ui === "run") return [h("div", { class: "stat-line" }, "Checking nearby businesses…")];
+  if (res && ui !== "ask") {
+    const all = [{ name: l.name, issues: res.mine, me: true }, ...res.rivals].sort((a, b) => a.issues - b.issues || (a.me ? 1 : 0) - (b.me ? 1 : 0)), pos = 1 + res.rivals.filter((x) => x.issues < res.mine).length;
+    const mx = Math.max(1, ...all.map((x) => x.issues));
+    return [h("h3", {}, "Against nearby rivals"), h("p", { class: "fine" }, `${l.name} ranks ${pos} of ${all.length} on the homepage check (fewest problems first).`),
+      h("table", { class: "rivtab" }, all.map((x) => h("tr", { class: x.me ? "me" : "" }, h("td", {}, x.name), h("td", {}, String(x.issues)), h("td", { class: "rbar" }, h("i", { style: `width:${Math.round(x.issues / mx * 100)}%` }))))),
+      h("p", { class: "fine" }, "Your email says how many rivals you checked, never their names."),
+      h("button", { type: "button", class: "sm", onclick: ask }, "Check again")];
+  }
+  if (pool.length < 2) return [];
+  const need = [id, ...pool].filter((x) => !S.audit[x]).length, left = quotaLeft();
+  if (ui === "ask" || (ui && ui.error)) return [h("h3", {}, "Against nearby rivals"), ui && ui.error ? h("p", { class: "fine err" }, ui.error) : null,
+    h("p", { class: "fine" }, need ? `Checks ${pool.length} nearby ${catLabelOf(l)} with websites. That uses up to ${need} scan${need === 1 ? "" : "s"} (sites checked in the last 30 days are free).${Number.isFinite(left) ? ` You have ${left} left.` : ""}` : `Checks ${pool.length} nearby businesses you've already scanned. It uses no scans.`),
+    need > left ? h("p", { class: "fine err" }, "Not enough scans left this month.") : h("button", { type: "button", class: "sm primary", onclick: () => runRivals(id) }, need ? `Use up to ${need} scan${need === 1 ? "" : "s"}` : "Compare"),
+    h("button", { type: "button", class: "sm", onclick: () => { delete S.rivalUi[id]; drawSheet(); } }, "Not now")];
+  return [h("button", { type: "button", class: "sm", onclick: ask }, "Compare with nearby rivals")];
+}
+
 function pollSpeed(id, acct) {
   S.speedPolls.add(id);
   for (const ms of SPEED_POLL_MS) setTimeout(() => {
@@ -759,6 +806,7 @@ function tabSite(id, l, s, en, m, site) {
   else if (en.status && en.status !== "ok") out.push(h("div", { class: "stat-line err" }, en.note || ("Couldn't read their site: " + en.status.replace(/_/g, " "))));
   if (waitingForSpeed(S.audit[id]) && !S.speedPolls.has(id)) pollSpeed(id, store.get("owner", null)); // reopened after a reload: keep waiting for the speed score
   if (S.audit[id] || S.auditState[id] || (en && en.status === "ok" && en.kind === "site")) out.push(renderAudit(S.audit[id] || null, { h, link, state: S.auditState[id], onRun: (force) => auditLead(id, force).catch(() => {}) }));
+  out.push(...rivalBlock(id).filter(Boolean));
   if (en && en.signals) {
     const f = siteFindings(en.signals, { host: hostOf(site), now: new Date() });
     out.push(h("h3", {}, "Holding it back"), ...(f.issues.length ? f.issues.map((i) => h("div", { class: "find bad" }, i.short)) : [h("p", { class: "fine" }, "Nothing major found.")]));
@@ -967,7 +1015,7 @@ function drawMail() {
   const c = S.mail, id = c.id, l = S.leads[id], s = S.scores[id], en = S.enrich[id] || null, m = S.meta[id] || {};
   const ctx = { lead: l, enrich: en, email: c.to, profile: profile(), meta: m, suppression: suppressSet(), sentToday: sentToday() };
   const a0 = assessFor(ctx), notices = footerNotices({ profile: profile(), lead: l });
-  const r = composeOutreach({ lead: l, enrich: en, scored: s, profile: profile(), reportUrl: m.reportUrl || "", personalLine: c.personal, basis: a0.basis, to: [c.to], now: new Date(), audit: S.audit[id] || null, followUp: followOf(id), notices });
+  const r = composeOutreach({ lead: l, enrich: en, scored: s, profile: profile(), reportUrl: m.reportUrl || "", personalLine: c.personal, basis: a0.basis, to: [c.to], now: new Date(), audit: S.audit[id] || null, followUp: followOf(id), notices, rival: rivalSummary(id) });
   const autoSubject = r.subject, cleanSubj = (v) => String(v || "").replace(/[\r\n]+/g, " ").trim();
   if (cleanSubj(c.subject)) r.subject = cleanSubj(c.subject);
   const a = assessFor({ ...ctx, subject: r.subject, text: r.text });
@@ -989,7 +1037,7 @@ function drawMail() {
   const recheck = () => { c.a = assessFor({ ...ctx, subject: c.r.subject, text: c.r.text }); warnBox.replaceChildren(...warnNodes(c.a)); gated.forEach((b) => { b.disabled = !c.a.allowed; }); syncSent(); };
   c.sync = (k) => { if (k) c.touched = true; const done = c.done = c.done || {}; if (k === "body" || k === "to" || k === "subj") done[k] = 1; syncSent(); ["to", "subj", "body"].forEach((x) => { const e = $("sheetBody").querySelector("[data-step=" + x + "]"); if (e) e.classList.toggle("done", !!done[x]); }); };
   const per = h("textarea", { rows: 2, placeholder: "Optional: one personal line, e.g. “Loved the new patio photos.”" }); per.value = c.personal;
-  per.addEventListener("input", () => { c.personal = per.value; clearTimeout(drawMail.t); drawMail.t = setTimeout(() => { const f = $("sheetBody").querySelector("iframe"); if (f) { const b = composeOutreach({ lead: l, enrich: en, scored: s, profile: profile(), reportUrl: m.reportUrl || "", personalLine: c.personal, basis: a.basis, to: [c.to], now: new Date(), audit: S.audit[id] || null, followUp: followOf(id), notices }); if (cleanSubj(c.subject)) b.subject = cleanSubj(c.subject); c.r = b; f.srcdoc = frame(b.html); recheck(); } }, 250); });
+  per.addEventListener("input", () => { c.personal = per.value; clearTimeout(drawMail.t); drawMail.t = setTimeout(() => { const f = $("sheetBody").querySelector("iframe"); if (f) { const b = composeOutreach({ lead: l, enrich: en, scored: s, profile: profile(), reportUrl: m.reportUrl || "", personalLine: c.personal, basis: a.basis, to: [c.to], now: new Date(), audit: S.audit[id] || null, followUp: followOf(id), notices, rival: rivalSummary(id) }); if (cleanSubj(c.subject)) b.subject = cleanSubj(c.subject); c.r = b; f.srcdoc = frame(b.html); recheck(); } }, 250); });
   // optional: the user's own free AI key (kept in this browser) drafts ONE opening line. Never the subject, address or opt-out.
   const keys = keyStore(localStorage, acctKey()), aiProv = keys.pick(profile().aiProvider);
   const aiBtn = aiProv ? h("button", { type: "button", class: "sm", onclick: async () => {

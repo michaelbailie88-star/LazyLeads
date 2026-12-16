@@ -19,9 +19,9 @@ export function fullScanLink(a, { partner = true } = {}) {
 }
 
 // Calls /api/ll-audit. Returns {ok, audit, quota} or {ok:false, status, error}.
-export async function fetchAudit(url, { headers = {}, fetcher = fetch, now = Date.now(), notify = "", biz = "" } = {}) {
+export async function fetchAudit(url, { headers = {}, fetcher = fetch, now = Date.now(), notify = "", biz = "", market = null } = {}) {
   let r, j;
-  try { r = await fetcher("/api/ll-audit", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(notify ? { url, notify, biz } : { url }) }); j = await r.json().catch(() => ({})); }
+  try { r = await fetcher("/api/ll-audit", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ url, ...(notify ? { notify, biz } : {}), ...(market && market.city && market.cat ? { market } : {}) }) }); j = await r.json().catch(() => ({})); }
   catch { return { ok: false, status: 0, error: "Couldn't reach the server. Check your connection." }; }
   if (!r.ok) {
     const error = r.status === 401 || r.status === 403 ? "Your code isn't valid any more." : r.status === 429 ? (j.error || "No scans left this month.") : (j && j.error) || `HindSited check failed (${r.status}).`;
