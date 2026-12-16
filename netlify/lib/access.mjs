@@ -55,7 +55,7 @@ export function searchInfo(r, now = new Date()) {
 
 const view = (code, r, now = new Date()) => ({
   code, label: r.label || "", tier: tierOf(r), searches: r.searches || 0, limit: limitOf(r), used: r.month === monthKey(now) ? r.used : 0, month: monthKey(now),
-  revoked: !!r.revoked, expiresAt: r.expiresAt || null, createdAt: r.createdAt, lastUsed: r.lastUsed || null, firstSeenAt: r.firstSeenAt || null, lastSeenAt: r.lastSeenAt || null,
+  owner: r.owner === true, revoked: !!r.revoked, expiresAt: r.expiresAt || null, createdAt: r.createdAt, lastUsed: r.lastUsed || null, firstSeenAt: r.firstSeenAt || null, lastSeenAt: r.lastSeenAt || null,
   totalUsed: (r.totalUsed || 0), note: r.note || "", currency: r.currency || null,
 });
 
@@ -81,6 +81,8 @@ export async function authorize(req, now = new Date()) {
   if (!r) return { ok: false, status: 401, error: "That access code isn't valid." };
   if (r.revoked) return { ok: false, status: 403, error: "This access code has been paused." };
   if (r.expiresAt && new Date(r.expiresAt) < now) return { ok: false, status: 403, error: "This access code has expired." };
+  // A code the owner marked as his own (admin page) gets the owner role: no scan or search limits, no plan locks. The flag can only be set with the owner key.
+  if (r.owner === true) return { ok: true, role: "owner", code, label: r.label || "Owner" };
   const v = view(code, r, now);
   return { ok: true, role: "user", code, rec: r, quota: { used: v.used, limit: v.limit, month: v.month }, label: r.label || "", tier: tierOf(r), search: searchInfo(r, now) };
 }
@@ -214,6 +216,7 @@ export async function updateCode(code, patch, now = new Date()) {
   if ("label" in patch) r.label = String(patch.label).slice(0, 60);
   if ("limit" in patch) r.limit = clampLimit(patch.limit);
   if ("revoked" in patch) r.revoked = !!patch.revoked;
+  if ("owner" in patch) r.owner = !!patch.owner; // only the admin page (owner key) can send this; see authorize()
   if ("expiresAt" in patch) r.expiresAt = patch.expiresAt || null;
   if ("note" in patch) r.note = String(patch.note).slice(0, 200);
   if (patch.resetUsage) { r.used = 0; r.month = monthKey(now); }

@@ -62,7 +62,7 @@
    c.expired=!!(c.expiresAt&&new Date(c.expiresAt)<new Date());var off=c.revoked||c.expired;
    var lim=el("input",{type:"number",min:"1",max:"5000",value:c.limit,"aria-label":"Monthly limit",style:"width:90px;min-height:36px"});
    L.append(el("div",{class:"card item"+(off?" off":"")},
-    el("div",{class:"meta"},el("span",{class:"code"},c.code),el("b",{},c.label||"(no label)"),c.revoked?el("span",{class:"tag map"},"revoked"):c.expired?el("span",{class:"tag map"},"expired"):el("span",{class:"tag"},"active")),
+    el("div",{class:"meta"},el("span",{class:"code"},c.code),el("b",{},c.label||"(no label)"),c.revoked?el("span",{class:"tag map"},"revoked"):c.expired?el("span",{class:"tag map"},"expired"):el("span",{class:"tag"},"active"),c.owner?el("span",{class:"tag"},"owner"):null),
     el("div",{class:"bar"+(pct>=90?" hi":"")},el("i",{style:"width:"+pct+"%"})),
     el("div",{class:"fine"},c.used+" of "+c.limit+" scans used this month · "+c.totalUsed+" all time"+(c.expiresAt?" · expires "+String(c.expiresAt).slice(0,10):"")+(c.note?" · "+c.note:"")),
     el("div",{class:"meta"},
@@ -70,6 +70,7 @@
      el("label",{style:"margin:0;display:flex;align-items:center;gap:6px"},"Limit",lim),
      el("button",{class:"sm",onclick:function(){act({action:"update",code:c.code,patch:{limit:+lim.value}},"Limit saved")}},"Save"),
      el("button",{class:"sm",onclick:function(){act({action:"update",code:c.code,patch:{resetUsage:true}},"Usage reset")}},"Reset usage"),
+     el("button",{class:"sm",onclick:function(){if(c.owner||confirm("Make "+c.code+" an owner code? It gets unlimited scans and searches and no plan locks."))act({action:"update",code:c.code,patch:{owner:!c.owner}},c.owner?"Owner removed":"Now an owner code")}},c.owner?"Remove owner":"Make owner"),
      el("button",{class:"sm",onclick:function(){act({action:"update",code:c.code,patch:{revoked:!c.revoked}},c.revoked?"Restored":"Revoked")}},c.revoked?"Restore":"Revoke"),
      el("button",{class:"sm danger",onclick:function(){if(confirm("Delete "+c.code+" permanently?"))act({action:"delete",code:c.code},"Deleted")}},"Delete"))));
   });
