@@ -4,7 +4,7 @@
 // the sender's name, business, contact details, address and opt-out, and fits Instagram's 1,000-character limit).
 import { effective, profileProblems } from "./profile.js";
 import { hostOf } from "./score.js";
-import { fill, lc } from "./util.js";
+import { fill, lc, catPhrase } from "./util.js";
 import { greetingName } from "./email.js";
 import { presenceOf } from "./presence.js";
 
@@ -17,16 +17,17 @@ export function buildSocialMessage({ lead, enrich = null, profile, network, pers
   const pres = presenceOf(lead, enrich), url = network === "facebook" ? pres.fb : pres.ig;
   const eff = effective(profile), first = greetingName(enrich), hello = first ? `Hi ${first},` : "Hi there,";
   const category = lc(lead.catLabel || "local").replace(/ies$/, "y").replace(/([^s])s$/, "$1"), exactCity = lead.city && !lead.cityNear ? lead.city : "", where = exactCity ? ` in ${exactCity}` : "";
-  const vars = { business: lead.name, city: exactCity || "your area", category, host: "", me: profile.name, mybiz: profile.business, first: first || "there" };
+  const categories = catPhrase(lead.catLabel); // the label as listed, never shortened ("bakeries & pastry shops")
+  const vars = { business: lead.name, city: exactCity || "your area", category, categories, host: "", me: profile.name, mybiz: profile.business, first: first || "there" };
   const T = (s) => fill(s, vars);
   const noSite = !pres.web, siteAngle = eff.offer.scan && noSite;
   const siteUrl = (enrich && (enrich.finalUrl || enrich.site)) || (pres.web ? lead.website : "") || "", host = hostOf(siteUrl);
   const hook = eff.offer.scan && pres.web && proof && typeof proof.hook === "string" ? proof.hook.trim() : "";
   const pages = pres.fb && pres.ig ? "your Facebook and Instagram pages" : `your ${net.label} page`;
   const intro = hook && host
-    ? [`I took a look at ${host} while researching ${category} businesses${where}, and ran it through a free website check (it's called HindSited).`, `One thing stood out: ${hook.replace(/^(Your|There's|There|The|On|When|Something|One|It)\b/, (w) => w.toLowerCase())}`]
-    : siteAngle ? [`I came across ${lead.name}${where} on ${net.label} while looking at ${category} businesses in the area, and I couldn't find a website of your own, just ${pages}.`]
-    : [`I came across ${lead.name}${where} on ${net.label} while looking at ${category} businesses in the area.`];
+    ? [`I took a look at ${host} while researching ${categories}${where}, and ran it through a free website check (it's called HindSited).`, `One thing stood out: ${hook.replace(/^(Your|There's|There|The|On|When|Something|One|It)\b/, (w) => w.toLowerCase())}`]
+    : siteAngle ? [`I came across ${lead.name}${where} on ${net.label} while looking at ${categories} in the area, and I couldn't find a website of your own, just ${pages}.`]
+    : [`I came across ${lead.name}${where} on ${net.label} while looking at ${categories} in the area.`];
   const working = siteAngle ? `Having ${pages} up is a good start: it gives customers somewhere to find you.` : "";
   const missing = siteAngle ? `What's missing is a home of your own online. People who search Google or don't use ${net.label} won't find your hours, services or a way to contact you, and you don't control the page the way you would your own site.` : "";
   const pitch = (siteAngle ? eff.pitchNoSite : eff.pitch).map(T), bullets = eff.bullets.map(T);

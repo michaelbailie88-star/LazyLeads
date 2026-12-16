@@ -13,4 +13,6 @@ export const contrast = (a, b) => { const [x, y] = [luminance(a), luminance(b)].
 export const textOn = (bg) => (contrast(bg, "#0b1020") >= contrast(bg, "#ffffff") ? "#0b1020" : "#ffffff");
 export const fill = (tpl, vars) => String(tpl || "").replace(/\{(\w+)\}/g, (m, k) => (k in vars && vars[k] != null ? String(vars[k]) : m));
 export const lc = (s) => String(s || "").replace(/^(\w)/, (c) => c.toLowerCase());
+// A category label as it reads mid-sentence: "Bakeries & pastry shops" -> "bakeries & pastry shops", an acronym stays whole ("HVAC / heating & cooling"), no label -> "local businesses".
+export const catPhrase = (label) => { const x = String(label || "").trim(); return !x ? "local businesses" : /^[A-Z]{2,}/.test(x) ? x : lc(x); };
 export const bizDays = (from, to) => { let n = 0; const d = new Date(from); while (d < to) { d.setDate(d.getDate() + 1); const w = d.getDay(); if (w !== 0 && w !== 6) n++; } return n; };

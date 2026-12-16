@@ -51,7 +51,7 @@ test("nothing is invented: no claims about followers, posts or activity", () => 
 });
 test("category is singular and reads naturally", () => {
   const f = (catLabel) => buildSocialMessage({ lead: { ...base, catLabel }, profile, network: "facebook" }).full;
-  assert.ok(f("Bakeries").includes("looking at bakery businesses")); assert.ok(f("Plumbers").includes("looking at plumber businesses")); assert.ok(f("Glass").includes("looking at glass businesses"));
+  assert.ok(f("Bakeries & pastry shops").includes("looking at bakeries & pastry shops in the area")); assert.ok(f("Plumbers").includes("looking at plumbers in the area")); assert.ok(f("HVAC / heating & cooling").includes("looking at HVAC / heating & cooling in the area"));
 });
 
 import { assessSocial } from "../public/js/social-message.js";

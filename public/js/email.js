@@ -4,7 +4,7 @@ import { siteFindings, hostOf } from "./score.js";
 import { HINDSITED } from "./config.js";
 import { effective } from "./profile.js";
 import { basisSentence } from "./casl.js";
-import { esc, fill, lc, textOn, hexOk } from "./util.js";
+import { esc, fill, lc, textOn, hexOk, catPhrase as catPhraseOf } from "./util.js";
 
 export { esc };
 export const hindsitedLink = (siteUrl) => `${HINDSITED}/?scan=${encodeURIComponent(siteUrl)}`;
@@ -26,9 +26,10 @@ export function buildEmail({ lead, enrich, scored, profile, reportUrl = "", pers
   const host = hostOf(siteUrl);
   const first = greetingName(enrich);
   const hello = first ? `Hi ${first},` : "Hi there,";
-  const category = lc(lead.catLabel || "local").replace(/s$/, "");
+  const catPhrase = catPhraseOf(lead.catLabel); // the label as the user sees it, never shortened: "bakeries & pastry shops" (token {categories})
+  const category = (lead.catLabel ? catPhrase : "local").replace(/ies$/, "y").replace(/([^s])s$/, "$1"); // singular, for the {category} token in offer text
   const exactCity = lead.city && !lead.cityNear ? lead.city : "", where = exactCity ? ` in ${exactCity}` : "";
-  const vars = { business: lead.name, city: exactCity || "your area", category, host: host || "your site", me: profile.name, mybiz: profile.business, first: first || "there" };
+  const vars = { business: lead.name, city: exactCity || "your area", category, categories: catPhrase, host: host || "your site", me: profile.name, mybiz: profile.business, first: first || "there" };
   const T = (s) => fill(s, vars);
   const addr = to || [...new Set([...(((enrich && enrich.emails) || []).map((e) => e.email)), lead.email].filter(Boolean))];
   const accent = hexOk(profile.accent) ? profile.accent : "#0b1020", onAccent = textOn(accent);
@@ -47,10 +48,10 @@ export function buildEmail({ lead, enrich, scored, profile, reportUrl = "", pers
   else if (useScan && topIssues.length) subject = `Quick look at ${host}: ${topIssues.length} thing${topIssues.length > 1 ? "s" : ""} worth fixing`;
   else subject = T(profile.subject && profile.subject.trim() ? profile.subject : eff.offer.subject);
 
-  if (useScan || hook) paras.push(`I took a look at ${host} while researching ${category} businesses${where}, and ran it through a free website check (it's called HindSited).`);
+  if (useScan || hook) paras.push(`I took a look at ${host} while researching ${catPhrase}${where}, and ran it through a free website check (it's called HindSited).`);
   if (hook) paras.push(`One thing stood out: ${hook.replace(/^(Your|There's|There|The|On|When|Something|One|It)\b/, (w) => w.toLowerCase())}`);
-  else if (noSite) paras.push(`I came across ${lead.name}${where} while looking at ${category} businesses in the area, and I couldn't find a website of your own for it${(lead.facebook || lead.instagram || (enrich && enrich.socials && Object.keys(enrich.socials).length)) ? ", only a social page" : ""}.`);
-  else paras.push(`I came across ${lead.name}${where} while looking at ${category} businesses in the area.`);
+  else if (noSite) paras.push(`I came across ${lead.name}${where} while looking at ${catPhrase} in the area, and I couldn't find a website of your own for it${(lead.facebook || lead.instagram || (enrich && enrich.socials && Object.keys(enrich.socials).length)) ? ", only a social page" : ""}.`);
+  else paras.push(`I came across ${lead.name}${where} while looking at ${catPhrase} in the area.`);
   (noSite ? eff.pitchNoSite : eff.pitch).forEach((p) => paras.push(T(p)));
   if (useScan && !topIssues.length && !hook) paras.splice(1, 0, "Honestly, the site passes the basics. If you ever want it refreshed or want a second pair of eyes on it, I'm happy to help.");
   const bullets = fu ? [] : eff.bullets.map(T);
