@@ -132,12 +132,12 @@ function showUpgrade(reason) {
   const plans = Object.entries(planSet || {}).filter(([k]) => tier === "free" || (tier === "starter" && (k === "growth" || k === "pro")) || (tier === "growth" && k === "pro"));
   if (tier === "pro" || (tier === "legacy")) { if (reason === "scans") toast("No scans left this month."); else if (reason === "searches") toast("No searches left at that distance this month."); return; }
   const code = S.cred && S.cred.kind === "code" ? S.cred.value : "";
-  const nl = lockedN(), why = reason === "widen" ? "Your city is just the start." : reason === "locked" ? `${nl} more businesses are locked.` : reason === "scans" ? (tier === "starter" || tier === "growth" ? "You've used this month's scans." : "You've used your free scans this month.") : tier === "starter" || tier === "growth" ? "You've used this month's searches." : `You've used your free search.`;
+  const nl = lockedN(), why = reason === "send" ? "Your email is ready to send." : reason === "widen" ? "Your city is just the start." : reason === "locked" ? `${nl} more businesses are locked.` : reason === "scans" ? (tier === "starter" || tier === "growth" ? "You've used this month's scans." : "You've used your free scans this month.") : tier === "starter" || tier === "growth" ? "You've used this month's searches." : `You've used your free search.`;
   const cards = plans.map(([k, p]) => h("div", { class: "plan" + (k === "pro" ? " pro" : "") }, h("h3", {}, p.label), h("div", { class: "price" }, p.price, h("small", {}, " " + cur)),
     h("ul", {}, h("li", {}, `${p.searches} searches a month`), h("li", {}, p.pools ? `${p.pools.city} city · ${p.pools["10"]} at 10 km · ${p.pools["25"]} at 25 km · ${p.pools["50"]} at 50 km` : "10, 25 and 50 km reach: thousands of leads"), h("li", {}, `${p.scans} site scans a month`), h("li", {}, "Scans tab, email composer and consent log")),
     h("a", { class: "btn primary", href: payUrl(p.url, code) }, `Get ${p.label}`)));
   box.className = "upgrade"; box.replaceChildren(h("h2", {}, why),
-    cards.length ? h("p", {}, reason === "widen" ? "Your free search covers the city itself: hundreds of local businesses. Go 10, 25 or 50 km around and a single search reaches thousands of leads. Pick a plan to widen your reach." : reason === "locked" ? "Pick a plan and this same search opens up in full, right away. Nothing to redo." : "Pick a plan to keep going. Your saved businesses and scans stay exactly as they are.") : h("p", {}, "Paid plans open soon. Email ", link("mailto:" + SENDER.email, SENDER.email), " and we'll set you up."),
+    cards.length ? h("p", {}, reason === "send" ? "Pick a plan to copy it and open Gmail or Outlook. Your businesses, scans and this email stay exactly as they are." : reason === "widen" ? "Your free search covers the city itself: hundreds of local businesses. Go 10, 25 or 50 km around and a single search reaches thousands of leads. Pick a plan to widen your reach." : reason === "locked" ? "Pick a plan and this same search opens up in full, right away. Nothing to redo." : "Pick a plan to keep going. Your saved businesses and scans stay exactly as they are.") : h("p", {}, "Paid plans open soon. Email ", link("mailto:" + SENDER.email, SENDER.email), " and we'll set you up."),
     h("div", { class: "plans" }, cards));
   box.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
@@ -980,6 +980,8 @@ function drawMail() {
   const warnNodes = (x) => x.checks.filter((y) => y.level !== "info").map((y) => h("div", { class: "warn " + (y.level === "block" ? "block" : y.level === "ok" ? "ok" : "") }, y.text));
   const warnBox = h("div", { class: "checks", "aria-live": "polite" }, warnNodes(a)), gated = [];
   const gate = (b) => { gated.push(b); return b; };
+  const frees = isFreeTier(); // free accounts see the finished email; copying it and opening Gmail/Outlook need a plan
+  const lockBtn = (label) => h("button", { type: "button", class: "lk", onclick: lockSend }, "\u{1F512} " + label);
   // the subject or the finished text changed: run the legal checks again, and lock the send buttons if something now blocks
   const sentBtn = h("button", { type: "button", class: "lime", onclick: markSent }, "I sent it");
   // "I sent it" unlocks only after the email was copied or a compose window was opened, so a send can't be logged by accident
@@ -1001,10 +1003,11 @@ function drawMail() {
   const aiRow = h("div", { class: "airow" }, aiBtn, h("span", { class: "fine" }, aiProv ? `Uses your ${AI[aiProv].label} key. Only the business's public details are sent. Read the line before you send.` : "Want a first draft of this line? Add a free AI key in Settings."));
   const done = c.done || {};
   const step = (key, n, title, ...kids) => h("div", { class: "mstep" + (done[key] ? " done" : ""), "data-step": key }, h("div", { class: "mn" }, h("i", {}, String(n)), title), ...kids);
-  const copyBtn = (label, fn) => gate(h("button", { type: "button", class: "primary", disabled: !a.allowed, onclick: fn }, label));
+  const copyBtn = (label, fn) => frees ? lockBtn(label) : gate(h("button", { type: "button", class: "primary", disabled: !a.allowed, onclick: fn }, label));
   $("sheetBody").replaceChildren(
     h("div", { class: "sh-head" }, h("div", {}), h("div", {}, h("h2", { id: "sheetTitle" }, "Email " + l.name), h("div", { class: "fine" }, "Open Gmail or Outlook, then paste once")), h("button", { class: "x", type: "button", "aria-label": "Close", onclick: closeSheet }, "✕")),
     h("div", { class: "tp mail" },
+      frees ? h("div", { class: "mlock" }, h("p", {}, h("b", {}, "Your email is written and ready."), " It uses your details and the real finding from this business's scan. Pick a plan to copy it and send."), h("button", { type: "button", class: "lk", onclick: lockSend }, "See plans")) : null,
       warnBox,
       step("to", 1, "Send to", h("div", { class: "mrow" }, to, copyBtn("Copy", () => copyPart("to", c.to)))),
       step("subj", 2, "Subject", h("div", { class: "mrow" }, subj, copyBtn("Copy", () => copyPart("subj", c.r.subject)))),
@@ -1013,9 +1016,9 @@ function drawMail() {
         h("div", { class: "mrow" }, copyBtn("Copy email (with design)", () => copyMail()))),
       h("p", { class: "fine" }, "Fastest: tap Open Gmail or Open Outlook. It copies the whole designed email, then opens a new message with the address and subject already filled in. Tap the message body and paste once (Cmd/Ctrl+V, or long-press then Paste on a phone)."),
       h("div", { class: "actions" },
-        gate(h("button", { type: "button", class: "primary", disabled: !a.allowed, onclick: () => openCompose("gmail") }, "Open Gmail")),
-        gate(h("button", { type: "button", disabled: !a.allowed, onclick: () => openCompose("outlook") }, "Open Outlook")),
-        gate(h("button", { type: "button", class: "ghost", disabled: !a.allowed, onclick: () => openCompose("outlookPersonal") }, "Outlook.com"))),
+        frees ? lockBtn("Open Gmail") : gate(h("button", { type: "button", class: "primary", disabled: !a.allowed, onclick: () => openCompose("gmail") }, "Open Gmail")),
+        frees ? lockBtn("Open Outlook") : gate(h("button", { type: "button", disabled: !a.allowed, onclick: () => openCompose("outlook") }, "Open Outlook")),
+        frees ? lockBtn("Outlook.com") : gate(h("button", { type: "button", class: "ghost", disabled: !a.allowed, onclick: () => openCompose("outlookPersonal") }, "Outlook.com"))),
       h("label", {}, "Your personal line", per), aiRow,
       r.proof ? h("div", { class: "warn ok" }, "Proof in this email (from HindSited): " + r.proof.issue.plainEnglish) : null,
       h("p", { class: "fine" }, "Why they're getting it: " + r.reason),
@@ -1033,7 +1036,10 @@ const clipWrite = (r) => {
   if (window.ClipboardItem) return navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([r.html], { type: "text/html" }), "text/plain": new Blob([r.text], { type: "text/plain" }) })]);
   return navigator.clipboard.writeText(r.text);
 };
+// free accounts: copying and opening Gmail/Outlook go to the plan list (the sheet closes, the plans open on the page)
+function lockSend() { closeSheet(); showUpgrade("send"); }
 function openCompose(kind) {
+  if (isFreeTier()) return lockSend();
   const c = S.mail; if (!c || !c.a || !c.a.allowed) return;
   const subject = String(c.r.subject || "").replace(/[\r\n]+/g, " ").trim().slice(0, 200);
   const url = kind === "gmail" ? gmailUrl(c.to, subject, "") : outlookUrl(c.to, subject, "", { personal: kind === "outlookPersonal" });
@@ -1044,10 +1050,12 @@ function openCompose(kind) {
    .catch(() => { if (S.mail === c) c.sync(""); toast("Couldn't copy automatically. Come back and tap Copy email (with design), then paste."); });
 }
 async function copyPart(key, text) {
+  if (isFreeTier()) return lockSend();
   const c = S.mail; if (!c || !c.a || !c.a.allowed) return;
   try { await navigator.clipboard.writeText(String(text || "")); c.sync(key); toast("Copied. Paste it into Gmail."); } catch { toast("Copy blocked by the browser. Select the text and copy it."); }
 }
 async function copyMail() {
+  if (isFreeTier()) return lockSend();
   const c = S.mail; if (!c || !c.a || !c.a.allowed) return;
   try { await clipWrite(c.r); c.sync("body"); toast("Designed email copied. Paste it into the message body."); } catch { toast("Copy blocked by the browser. Use Open Gmail, then paste."); }
 }

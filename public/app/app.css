@@ -570,3 +570,8 @@ dl.kv dd .tag{background:rgba(17,26,20,.08);color:var(--D-ink)}
 
 /* selected filter pill: keep its label readable (was dark on dark) */
 .gl .tally .tchip.on,.gl .tally .tchip.on *{color:var(--D-y)}
+
+/* free accounts: locked copy / open buttons on the email sheet */
+.sheet .tp.mail button.lk{background:var(--D-y,#E8D84B);border-color:var(--D-y,#E8D84B);color:#111A14;box-shadow:0 2px 0 #B3A52E;white-space:nowrap}
+.mlock{background:var(--D-panel,#0E1A0C);color:#EDF3EC;border-top:4px solid var(--D-y,#E8D84B);border-radius:12px;padding:12px;margin:0 0 10px}
+.mlock p{margin:.1em 0 .6em;font-size:.86rem;line-height:1.4;color:#EDF3EC}.mlock b{color:var(--D-y,#E8D84B)}
