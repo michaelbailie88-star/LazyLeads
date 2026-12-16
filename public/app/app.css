@@ -578,3 +578,12 @@ dl.kv dd .tag{background:rgba(17,26,20,.08);color:var(--D-ink)}
 
 .rivtab{width:100%;border-collapse:collapse;margin:6px 0 8px;font-size:.9rem}.rivtab td{padding:7px 4px;border-bottom:1px solid var(--line,#e6dcc4)}.rivtab td:nth-child(2){width:2.2em;text-align:right;font-weight:800}
 .rivtab tr.me td{background:#FFF8D6;font-weight:800}.rivtab .rbar{width:34%;padding-left:8px}.rivtab .rbar i{display:block;height:10px;border-radius:6px;background:#157F3B;min-width:3px}.rivtab tr.me .rbar i{background:#B42318}
+
+/* phone picture of their homepage (from HindSited) */
+.hs-shot{display:flex;gap:14px;align-items:flex-start;margin:12px 0;padding:12px;border:1px solid var(--line,#e5e7eb);border-radius:12px;background:#fff}
+.hs-shot img{display:block;width:130px;height:auto;border:1px solid #cbd5e1;border-radius:12px}
+.hs-shot .fine{display:block;margin:4px 0 8px}
+.hs-redlab{display:inline-block;background:#fee2e2;color:#b91c1c;border:1px solid #fecaca;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:700}
+.shotrow{display:flex;gap:8px;align-items:flex-start;font-size:14px;line-height:1.4;margin:10px 0}
+.shotrow input{margin-top:3px;width:18px;height:18px;flex:none}
+.shotrow .fine{display:block}

@@ -2,7 +2,7 @@
 // hook into the email (through buildEmail in email.js), and makes one-click Gmail / Outlook compose links.
 // The designed HTML email is still copied with "Copy email": compose links can only carry plain text.
 import { buildEmail } from "./email.js";
-import { fullScanLink } from "./hindsited-bridge.js";
+import { fullScanLink, shotUrlOf, shotLabel } from "./hindsited-bridge.js";
 
 // Most useful first: what a customer sees beats what Google sees, which beats email DNS records
 // (those suit an IT/security pitch, not a website pitch).
@@ -81,9 +81,21 @@ export function composeLinks({ to, subject, text }, { budget = LINK_BUDGET } = {
 
 // The whole thing: an email built around the best finding, plus its compose links.
 // args: everything buildEmail takes, plus audit (the HindSited mini-audit saved for this lead).
-export function composeOutreach({ audit = null, subjectOverride = "", ...args }) {
+// The red label under the phone picture: names the finding the email leads with, only when it is something visible on the page.
+export function shotNoteFor(audit) {
+  const p = proofFromAudit(audit, {});
+  return p ? shotLabel(p.rule) : "";
+}
+// The picture block for the email, or null: no picture yet, switched off, a follow-up nudge, or the site didn't load.
+// "?m=e" tells HindSited this load came from an email (so it is counted apart from you looking at it in the app).
+export function shotForEmail(audit, { withShot = true, followUp = null, now = Date.now() } = {}) {
+  if (!withShot || (followUp && Number(followUp.step) >= 1) || !audit || audit.reachable === false) return null;
+  const url = shotUrlOf(audit, now); if (!url) return null;
+  return { url: url + "?m=e", label: shotNoteFor(audit) };
+}
+export function composeOutreach({ audit = null, subjectOverride = "", withShot = true, ...args }) {
   const proof = proofFromAudit(audit, { partner: !(args.profile && args.profile.notifyOpen === false) });
-  const email = buildEmail({ ...args, proof });
+  const email = buildEmail({ ...args, proof, shot: shotForEmail(audit, { withShot, followUp: args.followUp, now: args.now && args.now.getTime ? args.now.getTime() : Date.now() }) });
   const subject = String(subjectOverride || "").replace(/[\r\n]+/g, " ").trim() || email.subject;
   const to = (args.to && args.to[0]) || (email.to && email.to[0]) || "";
   return { ...email, subject, autoSubject: email.subject, proof: email.proofUsed ? proof : null, links: composeLinks({ to, subject, text: email.text }) };

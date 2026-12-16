@@ -4,7 +4,7 @@ import { socialUrl, presenceOf, tally, matchesPresence, PRESENCE_FILTERS } from 
 import { geocode, overpassTiled, nominatimFallback, bigTowns, fetchTowns, parseElements, normName } from "../js/osm.js";
 import { scoreLead, markMultiLocation, hostOf, TIER_ORDER, siteFindings, SCORE_WEIGHTS, TIER_CUTS } from "../js/score.js";
 import { buildEmail, callScript, hindsitedLink } from "../js/email.js";
-import { composeOutreach, gmailUrl, outlookUrl, proofFromAudit } from "../js/email-composer.js";
+import { composeOutreach, gmailUrl, outlookUrl, proofFromAudit, shotNoteFor } from "../js/email-composer.js";
 import { buildSocialMessage, assessSocial, NETWORKS } from "../js/social-message.js";
 import { buildMockup, mockupAvailable } from "../js/mockup.js";
 import { exportCsv as crmCsv, PRESETS as CSV_PRESETS } from "../js/crm-export.js";
@@ -16,7 +16,7 @@ import { SENDER } from "../js/config.js";
 import { STAGES, createPipeline, idbBackend, stageForStatus, statusForStage, dueText } from "../js/pipeline-store.js";
 import { pipelineStats, dueList } from "../js/work-stats.js";
 import { PROVIDERS as AI, PROVIDER_IDS as AI_IDS, keyStore, maskKey, validKey, draftOpener } from "../js/byok-ai.js";
-import { fetchAudit, mergeAudit, renderAudit, waitingForSpeed, previewOf, SPEED_POLL_MS } from "../js/hindsited-bridge.js";
+import { fetchAudit, mergeAudit, renderAudit, waitingForSpeed, previewOf, shotUrlOf, SPEED_POLL_MS } from "../js/hindsited-bridge.js";
 
 const $ = (id) => document.getElementById(id);
 const isEmailAddr = (s) => /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(String(s || "").trim());
@@ -604,7 +604,7 @@ async function auditLead(id, force) {
   if (r.quota && S.session) { S.session.quota = r.quota; drawScansLeft(); }
   if (S.open === id) drawSheet();
   if (S.view === "biz" && !$("results").classList.contains("hidden")) renderList(); // the new HindSited preview shows on the business row
-  if (r.audit.speedPending) pollSpeed(id, acct);
+  if (r.audit.speedPending || (r.audit.shot && r.audit.shot.state === "pending")) pollSpeed(id, acct);
   return S.audit[id];
 }
 // ---------- Rival scoreboard: this lead's homepage next to the (up to) 3 nearest businesses of the same type that you already found.
@@ -652,7 +652,7 @@ function rivalBlock(id) {
 function pollSpeed(id, acct) {
   S.speedPolls.add(id);
   for (const ms of SPEED_POLL_MS) setTimeout(() => {
-    if (store.get("owner", null) !== acct || !S.audit[id] || !S.audit[id].speedPending || S.auditState[id] === "loading") return;
+    if (store.get("owner", null) !== acct || !S.audit[id] || !waitingForSpeed(S.audit[id]) || S.auditState[id] === "loading") return;
     auditLead(id, true).catch(() => {});
   }, ms);
 }
@@ -805,7 +805,7 @@ function tabSite(id, l, s, en, m, site) {
   else if (!en) out.push(h("div", { class: "stat-line" }, h("span", {}, quotaLeft() <= 0 ? "No scans left this month." : "Not scanned yet."), quotaLeft() > 0 ? h("button", { type: "button", class: "sm primary", onclick: () => enrichLead(id).then(() => { drawSheet(); renderList(); }).catch(() => { drawSheet(); renderList(); }) }, "Scan now") : null));
   else if (en.status && en.status !== "ok") out.push(h("div", { class: "stat-line err" }, en.note || ("Couldn't read their site: " + en.status.replace(/_/g, " "))));
   if (waitingForSpeed(S.audit[id]) && !S.speedPolls.has(id)) pollSpeed(id, store.get("owner", null)); // reopened after a reload: keep waiting for the speed score
-  if (S.audit[id] || S.auditState[id] || (en && en.status === "ok" && en.kind === "site")) out.push(renderAudit(S.audit[id] || null, { h, link, state: S.auditState[id], onRun: (force) => auditLead(id, force).catch(() => {}) }));
+  if (S.audit[id] || S.auditState[id] || (en && en.status === "ok" && en.kind === "site")) out.push(renderAudit(S.audit[id] || null, { h, link, shotNote: S.audit[id] ? shotNoteFor(S.audit[id]) : "", state: S.auditState[id], onRun: (force) => auditLead(id, force).catch(() => {}) }));
   out.push(...rivalBlock(id).filter(Boolean));
   if (en && en.signals) {
     const f = siteFindings(en.signals, { host: hostOf(site), now: new Date() });
@@ -1015,7 +1015,7 @@ function drawMail() {
   const c = S.mail, id = c.id, l = S.leads[id], s = S.scores[id], en = S.enrich[id] || null, m = S.meta[id] || {};
   const ctx = { lead: l, enrich: en, email: c.to, profile: profile(), meta: m, suppression: suppressSet(), sentToday: sentToday() };
   const a0 = assessFor(ctx), notices = footerNotices({ profile: profile(), lead: l });
-  const r = composeOutreach({ lead: l, enrich: en, scored: s, profile: profile(), reportUrl: m.reportUrl || "", personalLine: c.personal, basis: a0.basis, to: [c.to], now: new Date(), audit: S.audit[id] || null, followUp: followOf(id), notices, rival: rivalSummary(id) });
+  const r = composeOutreach({ lead: l, enrich: en, scored: s, profile: profile(), reportUrl: m.reportUrl || "", personalLine: c.personal, basis: a0.basis, to: [c.to], now: new Date(), audit: S.audit[id] || null, followUp: followOf(id), notices, rival: rivalSummary(id), withShot: c.shot !== false });
   const autoSubject = r.subject, cleanSubj = (v) => String(v || "").replace(/[\r\n]+/g, " ").trim();
   if (cleanSubj(c.subject)) r.subject = cleanSubj(c.subject);
   const a = assessFor({ ...ctx, subject: r.subject, text: r.text });
@@ -1037,7 +1037,7 @@ function drawMail() {
   const recheck = () => { c.a = assessFor({ ...ctx, subject: c.r.subject, text: c.r.text }); warnBox.replaceChildren(...warnNodes(c.a)); gated.forEach((b) => { b.disabled = !c.a.allowed; }); syncSent(); };
   c.sync = (k) => { if (k) c.touched = true; const done = c.done = c.done || {}; if (k === "body" || k === "to" || k === "subj") done[k] = 1; syncSent(); ["to", "subj", "body"].forEach((x) => { const e = $("sheetBody").querySelector("[data-step=" + x + "]"); if (e) e.classList.toggle("done", !!done[x]); }); };
   const per = h("textarea", { rows: 2, placeholder: "Optional: one personal line, e.g. “Loved the new patio photos.”" }); per.value = c.personal;
-  per.addEventListener("input", () => { c.personal = per.value; clearTimeout(drawMail.t); drawMail.t = setTimeout(() => { const f = $("sheetBody").querySelector("iframe"); if (f) { const b = composeOutreach({ lead: l, enrich: en, scored: s, profile: profile(), reportUrl: m.reportUrl || "", personalLine: c.personal, basis: a.basis, to: [c.to], now: new Date(), audit: S.audit[id] || null, followUp: followOf(id), notices, rival: rivalSummary(id) }); if (cleanSubj(c.subject)) b.subject = cleanSubj(c.subject); c.r = b; f.srcdoc = frame(b.html); recheck(); } }, 250); });
+  per.addEventListener("input", () => { c.personal = per.value; clearTimeout(drawMail.t); drawMail.t = setTimeout(() => { const f = $("sheetBody").querySelector("iframe"); if (f) { const b = composeOutreach({ lead: l, enrich: en, scored: s, profile: profile(), reportUrl: m.reportUrl || "", personalLine: c.personal, basis: a.basis, to: [c.to], now: new Date(), audit: S.audit[id] || null, followUp: followOf(id), notices, rival: rivalSummary(id), withShot: c.shot !== false }); if (cleanSubj(c.subject)) b.subject = cleanSubj(c.subject); c.r = b; f.srcdoc = frame(b.html); recheck(); } }, 250); });
   // optional: the user's own free AI key (kept in this browser) drafts ONE opening line. Never the subject, address or opt-out.
   const keys = keyStore(localStorage, acctKey()), aiProv = keys.pick(profile().aiProvider);
   const aiBtn = aiProv ? h("button", { type: "button", class: "sm", onclick: async () => {
@@ -1067,6 +1067,7 @@ function drawMail() {
         frees ? lockBtn("Open Gmail") : gate(h("button", { type: "button", class: "primary", disabled: !a.allowed, onclick: () => openCompose("gmail") }, "Open Gmail")),
         frees ? lockBtn("Open Outlook") : gate(h("button", { type: "button", disabled: !a.allowed, onclick: () => openCompose("outlook") }, "Open Outlook")),
         frees ? lockBtn("Outlook.com") : gate(h("button", { type: "button", class: "ghost", disabled: !a.allowed, onclick: () => openCompose("outlookPersonal") }, "Outlook.com"))),
+      r.shotUsed || (c.shot === false && shotUrlOf(S.audit[id])) ? h("label", { class: "shotrow" }, (() => { const cb = h("input", { type: "checkbox" }); cb.checked = c.shot !== false; cb.addEventListener("change", () => { c.shot = cb.checked; drawMail(); }); return cb; })(), h("div", {}, "Show how their site looks on a phone in the email", h("span", { class: "fine" }, "The picture loads from HindSited, so it can show the email was opened."))) : null,
       h("label", {}, "Your personal line", per), aiRow,
       r.proof ? h("div", { class: "warn ok" }, "Proof in this email (from HindSited): " + r.proof.issue.plainEnglish) : null,
       h("p", { class: "fine" }, "Why they're getting it: " + r.reason),
@@ -1076,7 +1077,8 @@ function drawMail() {
   syncSent();
   $("sheetBody").querySelector(".x").focus({ preventScroll: true });
 }
-const frame = (html) => `<!doctype html><meta charset="utf-8"><body style="margin:0">${html}</body>`;
+// the preview in the app loads the phone picture without "?m=e", so only a load from a real email counts as an open
+const frame = (html) => `<!doctype html><meta charset="utf-8"><body style="margin:0">${String(html).replace(/(\/shot\/[a-f0-9]{24}\.jpg)\?m=e/g, "$1")}</body>`;
 // One tap does two things at once: copies the whole designed email, then opens a compose window with the address and
 // subject already filled in. Gmail and Outlook only accept plain text through a link, so the body is left empty and the
 // designed email is pasted in once. Both calls start inside the tap, which is what browsers and phones require.

@@ -14,6 +14,14 @@ export const hindsitedBase = () => (env("HINDSITED_BASE") || "https://hindsited.
 // Only these fields are passed on to the browser, trimmed to sane sizes.
 const str = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
 const SEVERITIES = ["high", "medium", "low"];
+// The phone picture HindSited took of their homepage: only a well-formed address on hindsited.com gets through.
+const SHOT_URL = /^https:\/\/(?:www\.)?hindsited\.com\/shot\/[a-f0-9]{24}\.jpg$/i;
+const cleanShot = (s) => {
+  if (!s || typeof s !== "object") return { state: "none" };
+  const u = str(s.url, 120);
+  if (s.state === "done" && SHOT_URL.test(u)) return { state: "done", url: u, at: str(s.at, 40) };
+  return { state: s.state === "pending" ? "pending" : s.state === "done" || s.state === "error" ? "error" : "none" };
+};
 export function cleanAudit(d) {
   if (!d || typeof d !== "object") return null;
   const num = (v) => (Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : null);
@@ -34,6 +42,7 @@ export function cleanAudit(d) {
     looks: d.looks && Number.isFinite(d.looks.score) ? { score: num(d.looks.score), label: str(d.looks.label, 30), issues: (Array.isArray(d.looks.issues) ? d.looks.issues : []).slice(0, 3).map((x) => str(x, 100)).filter(Boolean) } : null,
     issueCount: Number.isFinite(d.issueCount) ? d.issueCount : 0,
     fullScanUrl: /^https:\/\/(?:www\.)?hindsited\.com\//i.test(full) ? full : "",
+    shot: cleanShot(d.shot),
     checkedAt: str(d.checkedAt, 40), cached: d.cached === true,
   };
 }

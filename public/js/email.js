@@ -19,7 +19,7 @@ const FONT = "Arial,Helvetica,sans-serif";
 // proof (optional, from email-composer.js): { hook, link } - one real HindSited finding about their homepage and the link to their free report.
 // It is only used when the sender's offer is about websites (offer.scan), so the email stays relevant to what they sell.
 // notices (optional, from compliance.js): extra footer lines a law needs, e.g. CAN-SPAM's "this is a commercial message" for U.S. businesses.
-export function buildEmail({ lead, enrich, scored, profile, reportUrl = "", personalLine = "", basis = null, to = null, now = new Date(), proof = null, notices = [], followUp = null, rival = null }) {
+export function buildEmail({ lead, enrich, scored, profile, reportUrl = "", personalLine = "", basis = null, to = null, now = new Date(), proof = null, notices = [], followUp = null, rival = null, shot = null }) {
   const eff = effective(profile);
   const track = scored.track;
   const siteUrl = (enrich && (enrich.finalUrl || enrich.site)) || lead.website || "";
@@ -94,13 +94,18 @@ export function buildEmail({ lead, enrich, scored, profile, reportUrl = "", pers
   const P = (s) => `<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:#1f2937">${esc(s)}</p>`;
   const H = (s) => `<p style="margin:18px 0 6px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#475569">${esc(s)}</p>`;
   const UL = (title, items, color) => items.length ? `<p style="margin:18px 0 6px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:${color}">${esc(title)}</p><ul style="margin:0 0 14px;padding-left:20px">${items.map((b) => `<li style="margin:0 0 7px;font-size:15px;line-height:1.55;color:#1f2937">${esc(b)}</li>`).join("")}</ul>` : "";
+  // phone picture of their homepage (an email can't draw on an image, so the red label sits beside it). Plain-text version has none.
+  const shotOk = shot && typeof shot.url === "string" && /^https:\/\/[^\s"'<>]+$/i.test(shot.url) && !fu;
+  const SHOT = shotOk ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:6px 0 18px"><tr>
+<td width="150" valign="top" style="padding:0 18px 0 0"><a href="${esc(link || shot.url)}" style="text-decoration:none"><img src="${esc(shot.url)}" width="150" alt="${esc(host ? host + " on a phone" : "Your homepage on a phone")}" style="display:block;width:150px;max-width:150px;height:auto;border:1px solid #cbd5e1;border-radius:14px"></a></td>
+<td valign="top" style="font-family:${FONT};font-size:13px;line-height:1.5;color:#475569"><p style="margin:2px 0 8px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#475569">${esc(host ? host : "Your site")} on a phone</p><p style="margin:0 0 10px">This is how your homepage looks on a customer's phone today.</p>${shot.label ? `<p style="margin:0"><span style="display:inline-block;background:#fee2e2;color:#b91c1c;border:1px solid #fecaca;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:700">${esc(shot.label)}</span></p>` : ""}</td></tr></table>` : "";
   const btn = (href, label, solid = true) => `<a href="${esc(href)}" style="display:inline-block;${solid ? `background:${accent};color:${onAccent};` : `background:#ffffff;color:${accent};border:2px solid ${accent};`}text-decoration:none;font-weight:700;font-size:15px;padding:${solid ? "13px 24px" : "11px 22px"};border-radius:8px">${esc(label)}</a>`;
   const logo = profile.logoUrl && /^https:\/\//i.test(profile.logoUrl) ? `<img src="${esc(profile.logoUrl)}" alt="${esc(profile.business)}" height="36" style="display:block;height:36px;max-width:220px;border:0">` : `<span style="color:${onAccent};font-size:18px;font-weight:800;letter-spacing:-.01em">${esc(profile.business)}</span>`;
   const html = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f6;padding:24px 0"><tr><td align="center">
 <table role="presentation" width="620" cellpadding="0" cellspacing="0" style="max-width:620px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden;font-family:${FONT}">
 <tr><td style="background:${accent};padding:20px 28px">${logo}${profile.tagline ? `<br><span style="color:${onAccent};opacity:.8;font-size:12px">${esc(profile.tagline)}</span>` : ""}</td></tr>
 <tr><td style="padding:26px 28px 8px">
-${P(hello)}${personalLine.trim() ? P(personalLine.trim()) : ""}${paras.map(P).join("")}
+${P(hello)}${personalLine.trim() ? P(personalLine.trim()) : ""}${(() => { let at = paras.length; paras.forEach((x, i) => { if (/^(One thing stood out|I ran the same free check)/.test(x)) at = i + 1; }); return paras.map((x, i) => P(x) + (i + 1 === at ? SHOT : "")).join(""); })()}
 ${UL("What's working", works.map((g) => g.customer), "#047857")}${UL("What's holding it back", topIssues.map((i) => i.customer), "#b45309")}${UL("What you get", bullets, "#334155")}
 <p style="margin:18px 0 18px">${link ? btn(link, "See the full report on " + host) + "&nbsp;&nbsp;" + btn(cta, ctaLabel, false) : btn(cta, ctaLabel)}</p>
 </td></tr>
@@ -109,7 +114,7 @@ ${work.length || cases.length ? `<tr><td style="padding:6px 28px 4px">${work.len
 <tr><td style="background:#f8fafc;padding:14px 28px;border-top:1px solid #e5e7eb"><p style="margin:0;font-size:12px;line-height:1.55;color:#64748b">${reason ? esc(reason) + " " : ""}${(notices || []).map((n) => esc(n) + " ").join("")}If you'd rather not hear from me, just reply "no thanks" or <a href="${esc(unsubMail)}" style="color:#64748b">unsubscribe here</a>, and I'll remove you right away.</p></td></tr>
 </table></td></tr></table>`;
 
-  return { subject, text, html, to: addr, findings: fnd, reason, noScanData: eff.offer.scan && track === "B" && !useScan && !hook, proofUsed: !!hook };
+  return { subject, text, html, to: addr, findings: fnd, reason, noScanData: eff.offer.scan && track === "B" && !useScan && !hook, proofUsed: !!hook, shotUsed: shotOk };
 }
 
 export function gmailComposeUrl(to, subject, body) {

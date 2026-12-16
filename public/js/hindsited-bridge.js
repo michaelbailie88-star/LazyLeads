@@ -10,7 +10,26 @@ export const MAX_BADGES = 3;
 const HS_LINK = /^https:\/\/(?:www\.)?hindsited\.com\//i;
 
 export const auditFresh = (a, now = Date.now()) => !!(a && a.savedAt && now - a.savedAt < AUDIT_TTL_MS);
-export const waitingForSpeed = (a, now = Date.now()) => !!(a && a.speedPending && a.savedAt && now - a.savedAt < SPEED_GIVE_UP_MS);
+export const shotPending = (a) => !!(a && a.shot && a.shot.state === "pending");
+// Still waiting for something HindSited finishes in the background: the Google speed score or the phone picture.
+export const waitingForSpeed = (a, now = Date.now()) => !!(a && (a.speedPending || shotPending(a)) && a.savedAt && now - a.savedAt < SPEED_GIVE_UP_MS);
+
+// ---- the phone picture of their homepage (HindSited deletes it after 90 days, so we stop using it a little before)
+export const SHOT_USE_MS = 85 * 24 * 3600 * 1000;
+const SHOT_OK = /^https:\/\/(?:www\.)?hindsited\.com\/shot\/[a-f0-9]{24}\.jpg$/i;
+export function shotUrlOf(a, now = Date.now()) {
+  const s = a && a.shot;
+  if (!s || s.state !== "done" || !SHOT_OK.test(String(s.url || ""))) return "";
+  const t = Date.parse(s.at); if (Number.isFinite(t) && now - t > SHOT_USE_MS) return "";
+  return s.url;
+}
+// The red label beside the picture. Only for findings you can actually see on the page; nothing for the invisible ones (email setup, https, speed).
+export const SHOT_LABELS = {
+  no_cta_fold: "No clear button above the fold", no_tap_to_call: "No tap-to-call on a phone", placeholder_contact: "Placeholder contact details on the page",
+  lorem: "Placeholder text left on the page", template_text: "Template text left on the page", zero_price: "A $0 price on the page",
+  old_copyright: "Out-of-date copyright year", code_error: "A code error showing on the page", http_error: "Shows an error page",
+};
+export const shotLabel = (rule) => (Object.prototype.hasOwnProperty.call(SHOT_LABELS, rule) ? SHOT_LABELS[rule] : "");
 // partner:false removes the Hot Lead code (the "lp" part), so a report link made while the alert was on stops alerting once it is switched off.
 export function fullScanLink(a, { partner = true } = {}) {
   if (!a || typeof a.fullScanUrl !== "string" || !HS_LINK.test(a.fullScanUrl)) return "";
@@ -35,6 +54,7 @@ export async function fetchAudit(url, { headers = {}, fetcher = fetch, now = Dat
 // Keeps a waiting speed score from being lost when a re-check comes back from cache before Google is done.
 export function mergeAudit(prev, next) {
   if (!prev || !next) return next || prev || null;
+  if (prev.shot && prev.shot.state === "done" && next.shot && next.shot.state !== "done" && prev.checkedAt === next.checkedAt) next = { ...next, shot: prev.shot };
   if (next.mobileSpeedScore == null && prev.mobileSpeedScore != null && prev.checkedAt === next.checkedAt) return { ...next, mobileSpeedScore: prev.mobileSpeedScore, speedPending: false };
   return next;
 }
@@ -73,7 +93,7 @@ export function summaryLine(a, now = Date.now()) {
 
 // Draws the section with the page's own safe element builder (h) and link helper, so scraped text only ever
 // reaches the page as text. state: undefined | "loading" | {error}. onRun(force): starts or refreshes the check.
-export function renderAudit(a, { h, link, state, onRun, now = Date.now() }) {
+export function renderAudit(a, { h, link, state, onRun, now = Date.now(), shotNote = "" }) {
   const kids = [h("h3", {}, "What's costing them customers")];
   if (state === "loading") kids.push(h("div", { class: "stat-line" }, "Checking their site with HindSited…"));
   else if (state && state.error) kids.push(h("div", { class: "stat-line err" }, h("span", {}, "HindSited check failed: " + state.error), h("button", { type: "button", class: "sm", onclick: () => onRun(true) }, "Retry")));
@@ -86,6 +106,13 @@ export function renderAudit(a, { h, link, state, onRun, now = Date.now() }) {
   if (list.length) kids.push(h("div", { class: "hs-badges" }, list.map((b) => h("div", { class: "hs-badge " + b.severity, title: b.hook }, h("span", { class: "hs-sev" }, b.severity === "high" ? "Fix now" : b.severity === "medium" ? "Fix soon" : "Worth fixing"), h("span", {}, b.label)))));
   else if (a.reachable !== false) kids.push(h("div", { class: "find good" }, "HindSited found nothing major on their homepage."));
   if (a.looks) kids.push(h("div", { class: "hs-looks" }, h("b", {}, "How their site looks: " + a.looks.score + "/100 · " + a.looks.label), a.looks.issues && a.looks.issues.length ? h("span", {}, " " + a.looks.issues.join(" · ")) : null));
+  const shot = shotUrlOf(a, now);
+  if (shot) {
+    const lab = shotNote || "";
+    kids.push(h("div", { class: "hs-shot" },
+      h("a", { href: shot, target: "_blank", rel: "noopener", title: "Open the full picture" }, h("img", { src: shot, alt: "Their homepage on a phone", width: "130", loading: "lazy" })),
+      h("div", {}, h("b", {}, "How their homepage looks on a phone"), h("span", { class: "fine" }, " Tap the picture to enlarge. It goes in your email if you leave it ticked."), lab ? h("span", { class: "hs-redlab" }, lab) : null)));
+  } else if (shotPending(a) && a.reachable !== false) kids.push(h("div", { class: "stat-line" }, "Taking a picture of their homepage on a phone…"));
   const full = fullScanLink(a);
   kids.push(h("div", { class: "actions" },
     full ? link(full, "Run Full 25-Page Mobile Audit on HindSited →", { class: "btn sm primary" }) : null,
