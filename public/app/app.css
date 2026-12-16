@@ -567,3 +567,6 @@ dl.kv dd .tag{background:rgba(17,26,20,.08);color:var(--D-ink)}
 @keyframes hgtop{0%{transform:scaleY(1)}78%,100%{transform:scaleY(0)}}
 @keyframes hgbot{0%{transform:scaleY(0)}78%,100%{transform:scaleY(1)}}
 @media (prefers-reduced-motion:reduce){.pr-chip .hgf,.pr-chip .hgt,.pr-chip .hgb{animation:none}}
+
+/* selected filter pill: keep its label readable (was dark on dark) */
+.gl .tally .tchip.on,.gl .tally .tchip.on *{color:var(--D-y)}
