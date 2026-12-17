@@ -1242,7 +1242,7 @@ const toLines = (arr, withDesc) => (arr || []).map((w) => [w.name, w.url, withDe
 function openSettings(first) {
   openSheet(); $("sheet").querySelector(".panel").classList.add("wide"); const p = { ...profile() }; const f = {};
   const inp = (k, label, ph, type = "text") => { const i = h("input", { type, placeholder: ph || "", autocomplete: "off" }); i.value = p[k] || ""; i.addEventListener("input", () => { p[k] = i.value; prev(); }); f[k] = i; return h("label", {}, label, i); };
-  const area = (k, label, ph, rows = 3, get = (x) => x || "", set = (v) => v) => { const t = h("textarea", { rows, placeholder: ph || "" }); t.value = get(p[k]); t.addEventListener("input", () => { p[k] = set(t.value); prev(); }); return h("label", {}, label, t); };
+  const area = (k, label, ph, rows = 3, get = (x) => x || "", set = (v) => v) => { const t = h("textarea", { rows, placeholder: ph || "" }); t.value = get(p[k]); t.addEventListener("input", () => { p[k] = set(t.value); prev(); }); f[k] = t; return h("label", {}, label, t); };
   const off = h("select", {}, OFFERS.map((o) => h("option", { value: o.id }, o.label))); off.value = p.offerId; off.addEventListener("change", () => { p.offerId = off.value; prev(); });
   // where you send from + which rules to apply (compliance.js decides what is actually enforced for each email)
   const pick = (k, label, opts, note) => { const sel = h("select", {}, opts.map(([v, t]) => h("option", { value: v }, t))); sel.value = String(p[k] ?? opts[0][0]); sel.addEventListener("change", () => { p[k] = k === "usTouches" ? Number(sel.value) : sel.value; regionNote(); prev(); }); return h("label", {}, label, sel, note ? h("span", { class: "fine" }, note) : null); };
@@ -1304,6 +1304,13 @@ function openSettings(first) {
       if (j.accent) { p.accent = j.accent; hex.value = j.accent; sw(); got.push("brand colour"); }
       if (j.offerId && p.offerId === "web" && !p.pitch) { p.offerId = j.offerId; off.value = j.offerId; got.push("offer type"); }
       if (!(p.work || []).length) { p.work = [{ name: j.business || hostOf(j.website), url: j.website, blurb: j.tagline || "" }]; got.push("your site in the work list"); }
+      { // sites your own site links to as your work: only ones not already in your list are added, nothing you wrote is changed or removed
+        const key = (u) => { try { return new URL(u).hostname.replace(/^www\./, "").toLowerCase(); } catch { return ""; } };
+        const have = new Set((p.work || []).map((w) => key(w.url)));
+        const add = []; for (const w of Array.isArray(j.work) ? j.work : []) { if (add.length + (p.work || []).length >= 12) break; if (!w || !w.name || !/^https:\/\//i.test(w.url || "") || have.has(key(w.url))) continue; have.add(key(w.url)); add.push({ name: String(w.name).slice(0, 60), url: w.url, blurb: String(w.blurb || "").slice(0, 160) }); }
+        if (add.length) { p.work = [...(p.work || []), ...add]; got.push(`${add.length} site${add.length === 1 ? "" : "s"} you've built`); }
+        if (f.work) f.work.value = toLines(p.work, true);
+      }
       const miss = []; if (!j.logoUrl) miss.push(j.logoNote || "logo"); if (!j.accent) miss.push("brand colour"); if (!j.email) miss.push("email"); if (!j.address) miss.push("mailing address");
       found.replaceChildren(...[h("div", { class: "warn ok" }, got.length ? "Found: " + got.join(", ") + "." : "Nothing new to fill in."), miss.length ? h("div", { class: "warn" }, "Couldn't find: " + miss.join("; ") + ". Add by hand below.") : null].filter(Boolean));
       prev();

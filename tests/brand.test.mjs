@@ -39,3 +39,35 @@ test("brand function: fetches home + stylesheet through the guarded fetcher and 
   assert.equal((await brand("https://down.example.ca/", { fetcher: async () => { throw new Error("boom"); } })).status, "unreachable");
   assert.equal((await brand("not a url ::")).status, "bad_url");
 });
+
+test("brand: lists the sites your site links to as your work (only ones that load, one per site, no socials/platforms/own pages)", async () => {
+  const HOME = `<html><head><title>The Lazy Creator Company</title></head><body>
+    <a href="/work/omniflow-ai">How I Built It</a><a href="https://thelazycreatorcompany.com/work/lazyleads">own page</a>
+    <a href="https://omniflowai.org">Try OmniFlow AI →</a><a href="https://hindsited.com/">Run My Free Scan</a><a href="https://www.hindsited.com/">same site, www</a><a href="https://hindsited.com/pricing">Check My Website Free</a>
+    <a href="https://lazyleads.net">Get My Free Search →</a><a href="https://creativeacousticsltd.netlify.app/">Creative Acoustics</a>
+    <a href="https://dead.example.ca/">Gone</a><a href="https://linkedin.com/in/me">in</a><a href="https://www.facebook.com/x">fb</a><a href="https://app.netlify.com/">badge</a>
+    <a href="mailto:me@tlcc.ca">mail</a><a href="tel:+15195550100">tel</a><a href="javascript:void(0)">x</a><a href="#top">top</a><a href="https://sub.thelazycreatorcompany.com/">sub</a></body></html>`;
+  const site = (title, desc) => `<html><head><title>${title}</title><meta name="description" content="${desc}"></head><body>x</body></html>`;
+  const pages = {
+    "https://thelazycreatorcompany.com/": HOME,
+    "https://omniflowai.org/": site("OmniFlow AI | One idea in, every platform out", "Turns one idea into posts, short videos and ad kits. Free to try."),
+    "https://hindsited.com/": site("HindSited", "A free website check that shows what to fix."),
+    "https://lazyleads.net/": site("LazyLeads", "Finds local businesses that need what you sell."),
+    "https://creativeacousticsltd.netlify.app/": site("Creative Acoustics Ltd.", "A luthier's showcase site."),
+  };
+  const asked = [];
+  const fetcher = async (u) => { const k = String(u); asked.push(k); if (!pages[k]) throw new Error("down"); return { status: 200, body: pages[k], finalUrl: k, fetchMs: 5, hops: 0 }; };
+  const r = await brand("thelazycreatorcompany.com", { fetcher });
+  assert.deepEqual(r.work.map((w) => w.url), ["https://omniflowai.org", "https://hindsited.com", "https://lazyleads.net", "https://creativeacousticsltd.netlify.app"]);
+  assert.deepEqual(r.work.map((w) => w.name), ["OmniFlow AI", "HindSited", "LazyLeads", "Creative Acoustics Ltd."]);
+  assert.equal(r.work[2].blurb, "Finds local businesses that need what you sell.");
+  assert.ok(asked.every((u) => !/linkedin|facebook|netlify\.com|sub\.thelazy/.test(u)), "never fetches socials, platform badges or its own subdomains");
+  assert.equal(asked.filter((u) => /hindsited/.test(u)).length, 1, "one fetch per site");
+  // a site that links to nothing gives an empty list, never an error
+  const bare = await brand("riveraphoto.ca", { fetcher: async (u) => ({ status: 200, body: "<html><head><title>R</title></head><body>hi</body></html>", finalUrl: String(u), fetchMs: 1, hops: 0 }) });
+  assert.deepEqual(bare.work, []);
+  // at most 8 sites
+  const many = `<html><body>${Array.from({ length: 20 }, (_, i) => `<a href="https://site${i}.example.ca/">s${i}</a>`).join("")}</body></html>`;
+  const m = await brand("big.example.com", { fetcher: async (u) => ({ status: 200, body: String(u).includes("big.") ? many : site("S", "d"), finalUrl: String(u), fetchMs: 1, hops: 0 }) });
+  assert.equal(m.work.length, 8);
+});
