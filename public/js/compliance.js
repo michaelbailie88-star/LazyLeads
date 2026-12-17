@@ -11,6 +11,7 @@
 // Some limits below are LazyLeads policy, not law, and say so: CASL has no 2-email cap and CAN-SPAM has no 3-4 email
 // cap; both keep cold outreach polite and keep the sender's inbox out of spam folders.
 import { assess } from "./casl.js";
+import { looksLikePerson } from "./person.js";
 
 export const MODES = {
   CA_CASL: {
@@ -130,7 +131,7 @@ export function assessFor(ctx) {
     const e = String(ctx.email).toLowerCase();
     const hit = ((ctx.enrich && ctx.enrich.emails) || []).find((x) => String(x.email).toLowerCase() === e);
     const ok = ctx.meta && ctx.meta.roleOk && ctx.meta.roleOk[e];
-    if (hit && hit.role === "personal" && !hit.freeMail) add(ok ? { id: "role", level: "ok", text: "You confirmed your offer fits this person's job." } : { id: "role", level: "block", text: "This is a person's own work address. Under CASL you can only email it if your offer is relevant to their job. Tick the box to confirm." });
+    if (hit && hit.role === "personal" && !hit.freeMail && looksLikePerson(e.split("@")[0])) add({ id: "role", level: ok ? "ok" : "warn", text: ok ? "You confirmed your offer fits this person's job." : "This looks like a person's own work address. Under CASL, only email it if your offer is relevant to their job." });
   }
   if (ctx.subject != null) subjectProblems(ctx.subject).forEach(add);
   if (ctx.text != null) footerProblems(ctx.text, ctx.profile, { lead: ctx.lead }).forEach(add);

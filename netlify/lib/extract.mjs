@@ -24,6 +24,8 @@ const JUNK_DOMAINS = new Set(["example.com", "example.org", "domain.com", "email
 const JUNK_LOCAL = new Set(["name", "email", "yourname", "your-name", "youremail", "user", "username", "test", "example", "someone", "firstname", "lastname", "first.last", "john.doe", "jane.doe", "you", "your.email", "name.surname", "johndoe", "janedoe", "noreply", "no-reply", "donotreply", "do-not-reply", "mailer-daemon", "postmaster", "webmaster", "abuse", "privacy", "unsubscribe"]);
 const BAD_TLD = /\.(png|jpe?g|gif|svg|webp|avif|css|js|json|woff2?|ttf|ico|pdf|zip|mp4|html?)$/i;
 const FREE_MAIL = /^(gmail|googlemail|hotmail|outlook|live|msn|yahoo|ymail|icloud|me|aol|rogers|bell|sympatico|telus|shaw|videotron|cogeco|eastlink|sasktel|mts|xplornet)\.(com|ca|net)$/i;
+import { looksLikePerson } from "../../public/js/person.js";
+export { looksLikePerson };
 const ROLE_LOCAL = /^(info|contact|hello|hi|office|sales|admin|enquiries|inquiries|service|services|support|bookings?|reception|team|mail|general|orders?)$/i;
 
 function deobfuscate(t) {
@@ -54,7 +56,7 @@ export function extractEmails(html, text, page = "/") {
   for (const m of hay.matchAll(/[a-z0-9][a-z0-9._%+'-]{0,60}@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,24}/gi)) add(m[0], "text");
   return [...found.values()].map((x) => {
     const [local, domain] = x.email.split("@");
-    return { ...x, role: ROLE_LOCAL.test(local) ? "role" : "personal", freeMail: FREE_MAIL.test(domain), domain };
+    return { ...x, role: !ROLE_LOCAL.test(local) && looksLikePerson(local) ? "personal" : "role", freeMail: FREE_MAIL.test(domain), domain };
   });
 }
 

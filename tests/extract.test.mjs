@@ -62,3 +62,9 @@ test("host classes", () => {
   assert.equal(classifyHost("facebook.com"), "social"); assert.equal(classifyHost("m.facebook.com"), "social"); assert.equal(classifyHost("yelp.ca"), "directory");
   assert.equal(classifyHost("acme.business.site"), "dead-builder"); assert.equal(classifyHost("smithsplumbing.ca"), "site"); assert.equal(classifyHost("notfacebook.com"), "site");
 });
+
+import { looksLikePerson as _lkp } from "../netlify/lib/extract.mjs";
+test("only real person mailboxes are 'personal'", () => {
+  for (const l of ["waterloo", "frontdesk", "dentalcare", "smiletown", "guelph", "customer.care", "jsmith", "info"]) assert.equal(_lkp(l), false, l);
+  for (const l of ["john.smith", "mary-jones", "sarah", "bob"]) assert.equal(_lkp(l), true, l);
+});

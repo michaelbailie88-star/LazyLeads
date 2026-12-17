@@ -57,3 +57,13 @@ test("consent log exports safely (spreadsheet formulas neutralised) and has the 
   assert.ok(out.includes("\"'=HYPERLINK(1)\"") && out.includes("\"'+x\"") && out.includes("own-site") && out.includes("https://jjelectric.ca/contact"));
   assert.deepEqual(CONSENT_HEAD.slice(0, 4), ["Type", "Date", "Business", "Email"]);
 });
+
+import { assessFor as _af } from "../public/js/compliance.js";
+test("a business mailbox like waterloo@ is not blocked as a person's work address", () => {
+  const ctx = { email: "waterloo@smiletown.ca", enrich: { emails: [{ email: "waterloo@smiletown.ca", role: "personal", freeMail: false }] }, lead: { id: "x", name: "Smile Town" }, profile: {}, meta: {} };
+  const a = _af(ctx);
+  assert.ok(!a.blockers.some((b) => b.id === "role"));
+  const p = _af({ ...ctx, email: "john.smith@smiletown.ca", enrich: { emails: [{ email: "john.smith@smiletown.ca", role: "personal", freeMail: false }] } });
+  assert.ok(!p.blockers.some((b) => b.id === "role"), "a person-style address is never blocked");
+  assert.ok(p.warnings.some((b) => b.id === "role"), "but it carries a CASL note");
+});

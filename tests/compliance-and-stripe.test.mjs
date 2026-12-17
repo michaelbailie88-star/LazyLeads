@@ -77,11 +77,11 @@ test("suppression and 'no unsolicited' signals block under both laws", () => {
     assert.ok(assessFor({ lead: l, enrich: e, email: em, profile: p, suppression: [], now: NOW }).blockers.some((b) => b.id === "nosolicit"));
   }
 });
-test("CASL asks for role relevance on a person's own work address; CAN-SPAM does not", () => {
+test("CASL notes role relevance on a person-style work address but never blocks it; CAN-SPAM adds nothing", () => {
   const en = { ...enrichFor("joes.ca"), emails: [{ email: "joe@joes.ca", domain: "joes.ca", ownDomain: true, page: "/about", role: "personal" }] };
   const ca = assessFor({ lead: CA_LEAD, enrich: en, email: "joe@joes.ca", profile: CA_ME, suppression: [], now: NOW });
-  assert.ok(ca.blockers.some((b) => b.id === "role"));
-  assert.ok(!assessFor({ lead: CA_LEAD, enrich: en, email: "joe@joes.ca", profile: CA_ME, meta: { roleOk: { "joe@joes.ca": true } }, suppression: [], now: NOW }).blockers.some((b) => b.id === "role"));
+  assert.ok(!ca.blockers.some((b) => b.id === "role") && ca.warnings.some((b) => b.id === "role") && ca.allowed);
+  assert.ok(!assessFor({ lead: CA_LEAD, enrich: en, email: "joe@joes.ca", profile: CA_ME, meta: { roleOk: { "joe@joes.ca": true } }, suppression: [], now: NOW }).warnings.some((b) => b.id === "role"));
   const en2 = { ...enrichFor("sams.com"), emails: [{ email: "sam@sams.com", domain: "sams.com", ownDomain: true, page: "/about", role: "personal" }] };
   assert.ok(!assessFor({ lead: US_LEAD, enrich: en2, email: "sam@sams.com", profile: US_ME, suppression: [], now: NOW }).blockers.some((b) => b.id === "role"));
 });
