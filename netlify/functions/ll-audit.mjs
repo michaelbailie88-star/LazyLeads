@@ -42,6 +42,7 @@ export function cleanAudit(d) {
     looks: d.looks && Number.isFinite(d.looks.score) ? { score: num(d.looks.score), label: str(d.looks.label, 30), issues: (Array.isArray(d.looks.issues) ? d.looks.issues : []).slice(0, 3).map((x) => str(x, 100)).filter(Boolean) } : null,
     issueCount: Number.isFinite(d.issueCount) ? d.issueCount : 0,
     fullScanUrl: /^https:\/\/(?:www\.)?hindsited\.com\//i.test(full) ? full : "",
+    quickUrl: /^https:\/\/(?:www\.)?hindsited\.com\/q\/[a-f0-9]{24}$/i.test(str(d.quickUrl, 80)) ? str(d.quickUrl, 80) : "",
     shot: cleanShot(d.shot),
     checkedAt: str(d.checkedAt, 40), cached: d.cached === true,
   };

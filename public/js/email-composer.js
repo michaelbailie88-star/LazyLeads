@@ -2,7 +2,7 @@
 // hook into the email (through buildEmail in email.js), and makes one-click Gmail / Outlook compose links.
 // The designed HTML email is still copied with "Copy email": compose links can only carry plain text.
 import { buildEmail } from "./email.js";
-import { fullScanLink, shotUrlOf, shotLabel } from "./hindsited-bridge.js";
+import { emailLink, shotUrlOf, shotLabel } from "./hindsited-bridge.js";
 
 // Most useful first: what a customer sees beats what Google sees, which beats email DNS records
 // (those suit an IT/security pitch, not a website pitch).
@@ -25,7 +25,7 @@ export function proofFromAudit(audit, opts = {}) {
   if (!audit || audit.reachable === false) return null;
   const issue = pickTopIssue(audit.topIssues, pickOpts);
   if (!issue) return null;
-  return { hook: issue.emailHook.trim(), link: fullScanLink(audit, { partner }), rule: issue.rule, issue };
+  return { hook: issue.emailHook.trim(), link: emailLink(audit, { partner }), rule: issue.rule, issue };
 }
 
 // ---------------------------------------------------------------- compose links

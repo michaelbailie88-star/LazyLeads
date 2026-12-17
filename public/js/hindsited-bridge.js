@@ -37,6 +37,15 @@ export function fullScanLink(a, { partner = true } = {}) {
   try { const u = new URL(a.fullScanUrl); u.searchParams.delete("lp"); return u.toString(); } catch { return a.fullScanUrl; }
 }
 
+// The link an email should carry: the public Quick report (opens instantly, picture and findings already there) when the
+// picture is ready, otherwise the scan link. The Hot Lead code rides along on the quick link the same way it does on the scan link.
+const QUICK_LINK = /^https:\/\/(?:www\.)?hindsited\.com\/q\/[a-f0-9]{24}$/i;
+export function emailLink(a, { partner = true } = {}) {
+  const scan = fullScanLink(a, { partner });
+  if (!a || typeof a.quickUrl !== "string" || !QUICK_LINK.test(a.quickUrl)) return scan;
+  try { const lp = partner && scan ? new URL(scan).searchParams.get("lp") : ""; return lp ? a.quickUrl + "?lp=" + encodeURIComponent(lp) : a.quickUrl; } catch { return a.quickUrl; }
+}
+
 // Calls /api/ll-audit. Returns {ok, audit, quota} or {ok:false, status, error}.
 export async function fetchAudit(url, { headers = {}, fetcher = fetch, now = Date.now(), notify = "", biz = "", market = null } = {}) {
   let r, j;
