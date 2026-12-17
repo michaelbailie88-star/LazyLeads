@@ -587,3 +587,15 @@ dl.kv dd .tag{background:rgba(17,26,20,.08);color:var(--D-ink)}
 .shotrow{display:flex;gap:8px;align-items:flex-start;font-size:14px;line-height:1.4;margin:10px 0}
 .shotrow input{margin-top:3px;width:18px;height:18px;flex:none}
 .shotrow .fine{display:block}
+
+/* Site-check tab spacing: HindSited card actions stack inside the card, rival block gets its own room */
+.hs-proof .stat-line{margin-bottom:14px}
+.hs-proof .actions{display:flex;flex-direction:column;align-items:stretch;gap:10px;margin:16px 0 4px}
+.hs-proof .actions .btn,.hs-proof .actions button{width:100%;max-width:100%;box-sizing:border-box;white-space:normal;text-align:center;justify-content:center;margin:0}
+.rival-sec{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:20px 0 22px}
+.rival-sec>h3,.rival-sec>p,.rival-sec>table{flex:1 1 100%;margin:0}
+.rival-sec>button{margin:0}
+.rival-sec+h3{margin-top:0}
+
+/* Tally: the detail line gets its own row with room above it */
+.tally .tdet{flex:1 1 100%;margin-top:10px;line-height:1.5}

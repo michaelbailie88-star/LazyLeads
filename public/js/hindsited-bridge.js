@@ -4,8 +4,8 @@
 // The results are saved by app.js in the account's own browser storage (S.audit), never on our server.
 
 export const AUDIT_TTL_MS = 24 * 3600 * 1000;      // matches HindSited's cache: older proof gets re-checked
-export const SPEED_POLL_MS = [20000, 45000];       // Google's speed test finishes in the background; ask again at these times
-export const SPEED_GIVE_UP_MS = 10 * 60 * 1000;    // after this, stop waiting for a speed score
+export const SPEED_POLL_MS = [20000, 40000, 60000, 80000, 100000, 125000, 150000, 180000, 210000, 240000];       // Google's speed test finishes in the background; ask again at these times
+export const SPEED_GIVE_UP_MS = 4.5 * 60 * 1000;    // after this, stop waiting for a speed score
 export const MAX_BADGES = 3;
 const HS_LINK = /^https:\/\/(?:www\.)?hindsited\.com\//i;
 
@@ -112,7 +112,7 @@ export function renderAudit(a, { h, link, state, onRun, now = Date.now(), shotNo
     kids.push(h("div", { class: "hs-shot" },
       h("a", { href: shot, target: "_blank", rel: "noopener", title: "Open the full picture" }, h("img", { src: shot, alt: "Their homepage on a phone", width: "130", loading: "lazy" })),
       h("div", {}, h("b", {}, "How their homepage looks on a phone"), h("span", { class: "fine" }, " Tap the picture to enlarge. It goes in your email if you leave it ticked."), lab ? h("span", { class: "hs-redlab" }, lab) : null)));
-  } else if (shotPending(a) && a.reachable !== false) kids.push(h("div", { class: "stat-line" }, "Taking a picture of their homepage on a phone…"));
+  } else if (shotPending(a) && a.reachable !== false) kids.push(h("div", { class: "stat-line" }, waitingForSpeed(a, now) ? "Taking a picture of their homepage on a phone…" : "No picture came back this time. Tap Check again to retry."));
   const full = fullScanLink(a);
   kids.push(h("div", { class: "actions" },
     full ? link(full, "Run Full 25-Page Mobile Audit on HindSited →", { class: "btn sm primary" }) : null,

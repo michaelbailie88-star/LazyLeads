@@ -70,7 +70,7 @@ function matchPhrase(p) {
 export function resolve({ text = "", catId = "" } = {}) {
   const cats = new Set(), terms = [], notes = [], groups = [];
   let broad = false;
-  if (catId && categoryById(catId)) cats.add(catId);
+  if (catId && categoryById(catId)) { cats.add(catId); notes.push(categoryById(catId).label); } // the picked type names itself, so the label never says "all kinds"
   for (const phrase of splitPhrases(text)) {
     const m = matchPhrase(phrase);
     if (!m) { terms.push(phrase.slice(0, 40)); notes.push(`names containing "${phrase}"`); continue; }

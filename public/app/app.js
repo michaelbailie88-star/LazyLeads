@@ -543,8 +543,11 @@ function renderScans() {
 function drawTally() {
   const box = $("tally"), all = openIds().filter((id) => S.leads[id]).map((id) => presenceOf(S.leads[id], S.enrich[id])), t = tally(all), cur = $("fPresence").value;
   box.replaceChildren(); if (!all.length) return;
+  const emOn = $("fEmail").checked, nEmail = openIds().filter((id) => S.leads[id] && emailsOf(id).length).length, nUnscanned = openIds().filter((id) => S.leads[id] && S.leads[id].website && !S.enrich[id]).length;
   const chip = (label, n, val) => h("button", { type: "button", class: "tchip" + (cur === val ? " on" : ""), "aria-pressed": String(cur === val), onclick: () => { $("fPresence").value = cur === val ? "" : val; renderList(); } }, label + " ", h("b", {}, n));
   box.append(chip("No website", t.nosite, "nosite"), chip("Social only", t.social, "social"), chip("Nothing online", t.none, "none"), chip("Has website", t.site, "site"),
+    h("button", { type: "button", class: "tchip" + (emOn ? " on" : ""), "aria-pressed": String(emOn), onclick: () => { $("fEmail").checked = !emOn; renderList(); } }, "Email found ", h("b", {}, nEmail)),
+    nUnscanned ? h("div", { class: "fine tdet" }, `${nEmail} with an email so far. ${nUnscanned} ${nUnscanned === 1 ? "business with a website hasn't" : "businesses with websites haven't"} been scanned yet, so their email and phone aren't known yet. Tap "Scan sites" to find out.`) : null,
     h("div", { class: "fine tdet" }, `Facebook pages ${t.anyFb} · Instagram ${t.anyIg} · still to find ${t.find} · no website but social: Facebook only ${t.fbOnly}, Instagram only ${t.igOnly}, both ${t.both}`));
 }
 function renderList() {
@@ -556,12 +559,12 @@ function renderList() {
   for (const id of ids) {
     const l = S.leads[id], s = S.scores[id], m = S.meta[id] || {}, en = S.enrich[id], ems = emailsOf(id), ph = phoneOf(id);
     const soc = l.facebook || l.instagram || (en && en.socials && Object.keys(en.socials).length);
-    box.append(h("button", { type: "button", class: "lead", onclick: () => openCard(id), "aria-label": `${l.name}, score ${s.total}, ${s.tier}` },
+        box.append(h("button", { type: "button", class: "lead", onclick: () => openCard(id), "aria-label": `${l.name}, score ${s.total}, ${s.tier}` },
       h("span", { class: "badge " + s.tier }, s.total),
       h("span", {}, h("span", { class: "nm" }, l.name), h("span", { class: "sb" }, [l.catLabel, cityOf(l)].filter(Boolean).join(" · ")),
         h("span", { class: "why" }, s.flags[0] || s.trackLabel),
         hsPreview(id),
-        h("span", { class: "icons" }, h("span", { class: "ic" + (ems.length ? "" : " off") }, "email"), h("span", { class: "ic" + (ph ? "" : " off") }, "phone"), h("span", { class: "ic" + (l.website || soc ? "" : " off") }, "web"),
+        h("span", { class: "icons" }, ems.length ? h("span", { class: "ic" }, "email") : null, ph ? h("span", { class: "ic" }, "phone") : null, l.website || soc ? h("span", { class: "ic" }, "web") : null,
           S.queue.has(id) ? h("span", { class: "ic st" }, "queued") : S.scan[id] === "loading" ? h("span", { class: "ic st" }, "scanning…") : S.scan[id] && S.scan[id].error ? h("span", { class: "ic st" }, "scan failed") : l.website && !en ? h("span", { class: "ic st" }, "not scanned") : null,
           m.status && m.status !== "New" ? h("span", { class: "ic st" }, m.status) : null,
           m.social && m.social.facebook ? h("span", { class: "ic st" }, "Facebook sent") : null, m.social && m.social.instagram ? h("span", { class: "ic st" }, "Instagram sent") : null))));
@@ -591,20 +594,25 @@ async function enrichLead(id, force) {
   return j;
 }
 // ---------- HindSited proof (mini-audit). Free for a site already scanned in the last 30 days; otherwise it uses one scan.
-async function auditLead(id, force) {
-  const l = S.leads[id]; if (!l || !l.website || S.auditState[id] === "loading") return null;
+async function auditLead(id, force, quiet) {
+  const l = S.leads[id]; if (!l || !l.website || S.auditState[id] === "loading" || (quiet && S.auditQuiet && S.auditQuiet.has(id))) return null;
   if (S.audit[id] && !force && !waitingForSpeed(S.audit[id])) return S.audit[id];
   const acct = store.get("owner", null);
-  S.auditState[id] = "loading"; if (S.open === id) drawSheet();
+  S.auditQuiet = S.auditQuiet || new Set();
+  if (quiet) S.auditQuiet.add(id); else { S.auditState[id] = "loading"; if (S.open === id) drawSheet(); } // background re-checks don't flash the card
   const pr = profile(); const r = await fetchAudit(l.website, { headers: headers(), notify: pr.notifyOpen !== false && isEmailAddr(pr.email) ? pr.email.trim() : "", biz: l.name, market: { city: l.city, region: l.province, cat: l.catLabel } });
+  S.auditQuiet.delete(id);
   if (store.get("owner", null) !== acct) return null; // signed into another account meanwhile
+  if (!r.ok && quiet) return null; // a background re-check that failed just tries again at the next time
   if (!r.ok) { S.auditState[id] = { error: r.error }; if (r.status === 429) showUpgrade("scans"); if (S.open === id) drawSheet(); return null; }
   delete S.auditState[id];
-  S.audit[id] = mergeAudit(S.audit[id], r.audit); store.set("audit", S.audit);
+  const before = JSON.stringify(S.audit[id] || null);
+  S.audit[id] = mergeAudit(S.audit[id], r.audit);
+  if (quiet && JSON.stringify(S.audit[id]) === before) return S.audit[id]; // nothing new: leave the screen alone store.set("audit", S.audit);
   if (r.quota && S.session) { S.session.quota = r.quota; drawScansLeft(); }
   if (S.open === id) drawSheet();
   if (S.view === "biz" && !$("results").classList.contains("hidden")) renderList(); // the new HindSited preview shows on the business row
-  if (r.audit.speedPending || (r.audit.shot && r.audit.shot.state === "pending")) pollSpeed(id, acct);
+  if (!quiet && (r.audit.speedPending || (r.audit.shot && r.audit.shot.state === "pending"))) pollSpeed(id, acct);
   return S.audit[id];
 }
 // ---------- Rival scoreboard: this lead's homepage next to the (up to) 3 nearest businesses of the same type that you already found.
@@ -653,7 +661,7 @@ function pollSpeed(id, acct) {
   S.speedPolls.add(id);
   for (const ms of SPEED_POLL_MS) setTimeout(() => {
     if (store.get("owner", null) !== acct || !S.audit[id] || !waitingForSpeed(S.audit[id]) || S.auditState[id] === "loading") return;
-    auditLead(id, true).catch(() => {});
+    auditLead(id, true, true).catch(() => {});
   }, ms);
 }
 async function enrichVisible() {
@@ -806,7 +814,7 @@ function tabSite(id, l, s, en, m, site) {
   else if (en.status && en.status !== "ok") out.push(h("div", { class: "stat-line err" }, en.note || ("Couldn't read their site: " + en.status.replace(/_/g, " "))));
   if (waitingForSpeed(S.audit[id]) && !S.speedPolls.has(id)) pollSpeed(id, store.get("owner", null)); // reopened after a reload: keep waiting for the speed score
   if (S.audit[id] || S.auditState[id] || (en && en.status === "ok" && en.kind === "site")) out.push(renderAudit(S.audit[id] || null, { h, link, shotNote: S.audit[id] ? shotNoteFor(S.audit[id]) : "", state: S.auditState[id], onRun: (force) => auditLead(id, force).catch(() => {}) }));
-  out.push(...rivalBlock(id).filter(Boolean));
+  const rb = rivalBlock(id).filter(Boolean); if (rb.length) out.push(h("div", { class: "rival-sec" }, rb));
   if (en && en.signals) {
     const f = siteFindings(en.signals, { host: hostOf(site), now: new Date() });
     out.push(h("h3", {}, "Holding it back"), ...(f.issues.length ? f.issues.map((i) => h("div", { class: "find bad" }, i.short)) : [h("p", { class: "fine" }, "Nothing major found.")]));
