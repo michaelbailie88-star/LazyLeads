@@ -78,7 +78,7 @@ export default async (req) => {
   if (body && body.market && typeof body.market === "object" && (auth.role === "user" || auth.role === "owner")) await recordMarket({ city: body.market.city, region: body.market.region, cat: body.market.cat }, u.hostname, res.audit);
   // Hot Lead alert: if the user asked to be told when the prospect opens the report, sign the link for this one website.
   const notify = body && typeof body.notify === "string" ? body.notify.trim() : "";
-  if (notify && isEmail(notify) && out.fullScanUrl) { const signed = withPartner(out.fullScanUrl, { to: notify, biz: body.biz, secret: env("LAZYLEADS_SHARED_SECRET") }); out.partnerLink = signed !== out.fullScanUrl; out.fullScanUrl = signed; }
+  if (notify && isEmail(notify) && out.fullScanUrl) { const signed = withPartner(out.fullScanUrl, { to: notify, biz: body.biz, secret: env("LAZYLEADS_SHARED_SECRET"), free: auth.role === "user" && auth.tier === "free" }); out.partnerLink = signed !== out.fullScanUrl; out.fullScanUrl = signed; }
   if (auth.role === "user") out.quota = free ? auth.quota : await recordUse(auth, 1, new Date(), u.hostname).catch(() => auth.quota);
   return J(out);
 };

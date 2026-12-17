@@ -35,3 +35,13 @@ test("the email links to the quick report and shows the picture; a pasted full r
   assert.ok(b.html.includes("/r/11111111-2222-3333-4444-555555555555"), "the full report link is used when you have one");
   assert.ok(b.html.includes("/shot/abcdef0123456789abcdef01.jpg"), "still shows the homepage picture");
 });
+
+test("the owner's email lists LazyLeads among the live sites, studio site first, no duplicates", async () => {
+  const { LIVE_SITES } = await import("../public/js/config.js");
+  const { ownerProfile } = await import("../public/js/profile.js");
+  assert.equal(LIVE_SITES[0].url, "https://thelazycreatorcompany.com");
+  const ll = LIVE_SITES.filter((s) => s.url === "https://lazyleads.net");
+  assert.equal(ll.length, 1); assert.equal(ll[0].name, "LazyLeads"); assert.ok(ll[0].blurb.length > 20);
+  assert.equal(new Set(LIVE_SITES.map((s) => s.url)).size, LIVE_SITES.length);
+  assert.ok(ownerProfile().work.some((w) => w.url === "https://lazyleads.net"));
+});

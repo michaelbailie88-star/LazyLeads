@@ -9,18 +9,18 @@ const clean = (s, n) => String(s || "").replace(/[\u0000-\u001f<>]/g, " ").repla
 export const isEmail = (v) => EMAIL.test(String(v || ""));
 const mac = (body, secret) => crypto.createHmac("sha256", secret).update("hs-partner-v1." + body).digest("base64url");
 
-export function signPartner({ to, biz, host, now = Date.now() }, secret) {
+export function signPartner({ to, biz, host, now = Date.now(), free = false }, secret) {
   if (!secret || secret.length < 24 || !isEmail(to) || !host) return "";
-  const body = Buffer.from(JSON.stringify({ to: String(to).toLowerCase(), biz: clean(biz, 80), h: String(host).toLowerCase(), t: now })).toString("base64url");
+  const body = Buffer.from(JSON.stringify({ to: String(to).toLowerCase(), biz: clean(biz, 80), h: String(host).toLowerCase(), t: now, ...(free ? { f: 1 } : {}) })).toString("base64url");
   return `v1.${body}.${mac(body, secret)}`;
 }
 
 // Adds ?lp= to a HindSited "?scan=" link. Returns the link unchanged when there is nothing valid to add.
-export function withPartner(fullScanUrl, { to, biz, secret, now = Date.now() } = {}) {
+export function withPartner(fullScanUrl, { to, biz, secret, now = Date.now(), free = false } = {}) {
   let u; try { u = new URL(fullScanUrl); } catch { return fullScanUrl; }
   const target = u.searchParams.get("scan"); let host = "";
   try { host = new URL(target).hostname.replace(/^www\./i, ""); } catch { return fullScanUrl; }
-  const lp = signPartner({ to, biz, host: host.toLowerCase().replace(/^www\./, ""), now }, secret);
+  const lp = signPartner({ to, biz, host: host.toLowerCase().replace(/^www\./, ""), now, free }, secret);
   if (!lp) return fullScanUrl;
   u.searchParams.set("lp", lp);
   return u.toString();

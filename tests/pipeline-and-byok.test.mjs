@@ -226,6 +226,22 @@ test("partner link matches what HindSited accepts (when the HindSited checkout i
   assert.deepEqual(W.verifyPartner(lp, { host: "joes.ca", now: T0 + 1000, secret: SEC }), { to: "me@example.com", biz: "Joe's", host: "joes.ca" });
   assert.equal(W.verifyPartner(lp, { host: "other.ca", now: T0 + 1000, secret: SEC }), null);
 });
+test("partner link: a free-plan sender is marked inside the signed code, a paid sender is not", async (t) => {
+  const base = "https://hindsited.com/?scan=" + encodeURIComponent("https://www.joes.ca/");
+  const body = (o) => JSON.parse(Buffer.from(new URL(withPartner(base, { to: "me@example.com", biz: "Joe's", secret: SEC, now: T0, ...o })).searchParams.get("lp").split(".")[1], "base64url").toString());
+  assert.deepEqual(body({ free: true }), { to: "me@example.com", biz: "Joe's", h: "joes.ca", t: T0, f: 1 });
+  assert.deepEqual(body({ free: false }), { to: "me@example.com", biz: "Joe's", h: "joes.ca", t: T0 });
+  assert.deepEqual(body({}), { to: "me@example.com", biz: "Joe's", h: "joes.ca", t: T0 });
+  const path = new URL("../../hindsited/netlify/lib/report-view-webhook.mjs", import.meta.url);
+  if (!fs.existsSync(path)) return t.skip("HindSited repo not alongside");
+  process.env.HS_LOCAL_BLOBS = "1"; globalThis.Netlify = { env: { get: (k) => process.env[k] } };
+  const W = await import(path.href), lpOf = (o) => new URL(withPartner(base, { to: "me@example.com", biz: "Joe's", secret: SEC, now: T0, ...o })).searchParams.get("lp");
+  assert.deepEqual(W.verifyPartner(lpOf({ free: true }), { host: "joes.ca", now: T0 + 1000, secret: SEC }), { to: "me@example.com", biz: "Joe's", host: "joes.ca", free: true });
+  assert.deepEqual(W.verifyPartner(lpOf({}), { host: "joes.ca", now: T0 + 1000, secret: SEC }), { to: "me@example.com", biz: "Joe's", host: "joes.ca" });
+  // the mark is covered by the signature: removing it from a free code makes the code invalid, so nobody can strip or add it
+  const [v, b, sig] = lpOf({ free: true }).split("."), swapped = Buffer.from(JSON.stringify({ to: "me@example.com", biz: "Joe's", h: "joes.ca", t: T0 })).toString("base64url");
+  assert.equal(W.verifyPartner(`${v}.${swapped}.${sig}`, { host: "joes.ca", now: T0 + 1000, secret: SEC }), null);
+});
 test("fullScanLink can strip the code when the alert is switched off", () => {
   const a = { fullScanUrl: "https://hindsited.com/?scan=https%3A%2F%2Fjoes.ca%2F&lp=v1.abc.def" };
   assert.match(fullScanLink(a), /lp=v1\.abc\.def/); assert.ok(!/lp=/.test(fullScanLink(a, { partner: false })));
