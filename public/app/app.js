@@ -123,6 +123,12 @@ function drawScansLeft() {
   p.classList.remove("hidden"); const paidQ = S.session.search && S.session.search.monthly;
   p.textContent = isOwnerRole() ? "Owner" : (paidQ ? `${quotaLeft()} scans · ${sl} searches left` : sl != null ? (sl > 0 ? `${sl} free search${sl === 1 ? "" : "es"}` : "Free search used") : `${quotaLeft()} scans left`);
 }
+// The recap shown after a free account's first email: what the search turned up, in their own numbers.
+function giftRecap() {
+  const open = openIds().filter((id) => S.leads[id]), nAll = open.length + serverLocked();
+  const nE = open.filter((id) => emailsOf(id).length).length, nW = open.filter((id) => S.leads[id].website).length;
+  return `Your first email is ready to send. Your search found ${nAll} businesses: ${nE} with a published email and ${nW} with a website to pitch.`;
+}
 // ---------- plans: shown when a free user runs out of searches or scans
 const payUrl = (url, code) => url + (url.includes("?") ? "&" : "?") + "client_reference_id=" + encodeURIComponent(code);
 function showUpgrade(reason) {
@@ -132,13 +138,14 @@ function showUpgrade(reason) {
   const plans = Object.entries(planSet || {}).filter(([k]) => tier === "free" || (tier === "starter" && (k === "growth" || k === "pro")) || (tier === "growth" && k === "pro"));
   if (tier === "pro" || (tier === "legacy")) { if (reason === "scans") toast("No scans left this month."); else if (reason === "searches") toast("No searches left at that distance this month."); return; }
   const code = S.cred && S.cred.kind === "code" ? S.cred.value : "";
-  const nl = lockedN(), why = reason === "send" ? "Your email is ready to send." : reason === "widen" ? "Your city is just the start." : reason === "locked" ? `${nl} more businesses are locked.` : reason === "scans" ? (tier === "starter" || tier === "growth" ? "You've used this month's scans." : "You've used your free scans this month.") : tier === "starter" || tier === "growth" ? "You've used this month's searches." : `You've used your free search.`;
-  const cards = plans.map(([k, p]) => h("div", { class: "plan" + (k === "pro" ? " pro" : "") }, h("h3", {}, p.label), h("div", { class: "price" }, p.price, h("small", {}, " " + cur)),
+  const nl = lockedN(), why = reason === "gift" ? giftRecap() : reason === "send" ? "Your email is ready to send." : reason === "widen" ? "Your city is just the start." : reason === "locked" ? `${nl} more businesses are locked.` : reason === "scans" ? (tier === "starter" || tier === "growth" ? "You've used this month's scans." : "You've used your free scans this month.") : tier === "starter" || tier === "growth" ? "You've used this month's searches." : `You've used your free search.`;
+  const shownPlans = reason === "gift" ? plans.filter(([k]) => k === "starter") : plans;
+  const cards = shownPlans.map(([k, p]) => h("div", { class: "plan" + (k === "pro" ? " pro" : "") }, h("h3", {}, p.label), h("div", { class: "price" }, p.price, h("small", {}, " " + cur)),
     h("ul", {}, h("li", {}, `${p.searches} searches a month`), h("li", {}, p.pools ? `${p.pools.city} city · ${p.pools["10"]} at 10 km · ${p.pools["25"]} at 25 km · ${p.pools["50"]} at 50 km` : "10, 25 and 50 km reach: thousands of leads"), h("li", {}, `${p.scans} site scans a month`), h("li", {}, "Scans tab, email composer and consent log")),
     h("a", { class: "btn primary", href: payUrl(p.url, code) }, `Get ${p.label}`)));
   box.className = "upgrade"; box.replaceChildren(h("h2", {}, why),
-    cards.length ? h("p", {}, reason === "send" ? "Pick a plan to copy it and open Gmail or Outlook. Your businesses, scans and this email stay exactly as they are." : reason === "widen" ? "Your free search covers the city itself: hundreds of local businesses. Go 10, 25 or 50 km around and a single search reaches thousands of leads. Pick a plan to widen your reach." : reason === "locked" ? "Pick a plan and this same search opens up in full, right away. Nothing to redo." : "Pick a plan to keep going. Your saved businesses and scans stay exactly as they are.") : h("p", {}, "Paid plans open soon. Email ", link("mailto:" + SENDER.email, SENDER.email), " and we'll set you up."),
-    h("div", { class: "plans" }, cards));
+    cards.length ? h("p", {}, reason === "gift" ? "Do that again for another city or kind of business. Starter keeps this going every month, and everything you found here stays right where it is." : reason === "send" ? "Pick a plan to copy it and open Gmail or Outlook. Your businesses, scans and this email stay exactly as they are." : reason === "widen" ? "Your free search covers the city itself: hundreds of local businesses. Go 10, 25 or 50 km around and a single search reaches thousands of leads. Pick a plan to widen your reach." : reason === "locked" ? "Pick a plan and this same search opens up in full, right away. Nothing to redo." : "Pick a plan to keep going. Your saved businesses and scans stay exactly as they are.") : h("p", {}, "Paid plans open soon. Email ", link("mailto:" + SENDER.email, SENDER.email), " and we'll set you up."),
+    h("div", { class: "plans" }, cards), reason === "gift" ? h("button", { type: "button", class: "chip", onclick: () => showUpgrade("locked") }, "See all plans") : null);
   box.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 async function refreshSession() {
@@ -261,10 +268,11 @@ function starterSearch() {
 // After the free search: scan the first 3 businesses that have a website, so the report is on screen without them having to find the button. Once per account.
 async function autoScanTop(n = 3) {
   if (!isFreeTier() || store.get("autoscan", false)) return;
-  const ids = S.ids.filter((id) => S.leads[id] && S.leads[id].website && !S.enrich[id]).slice(0, Math.min(n, Math.max(0, quotaLeft())));
+  const ids = S.ids.filter((id) => S.leads[id] && S.leads[id].website && !S.enrich[id]).sort((a, b) => ((S.scores[b] || {}).total || 0) - ((S.scores[a] || {}).total || 0)).slice(0, Math.min(n, Math.max(0, quotaLeft())));
   if (!ids.length) return; store.set("autoscan", true);
-  say(`Scanning the top ${ids.length} websites for you…`);
+  say(`Scanning the top ${ids.length} websites for you…`); S.autoscanning = true; drawBest();
   let ok = 0; await Promise.all(ids.map((id) => enrichLead(id).then(() => { ok++; }).catch(() => {})));
+  S.autoscanning = false; drawBest();
   if (ok) { say(`Scanned ${ok} website${ok === 1 ? "" : "s"}. Tap a business to see what's costing it customers.`); renderList(); }
 }
 // ---------- search form
@@ -452,8 +460,8 @@ async function runServerSearch({ placeIdx, country, where, province, wide, sc, p
     for (const l of j.leads) { const old = S.leads[l.id]; S.leads[l.id] = old ? { ...l, ...Object.fromEntries(Object.entries(old).filter(([, v]) => v)) } : l; }
     S.ids = j.leads.map((l) => l.id); S.slock = { n: j.locked || 0, srv: true }; store.set("slock", S.slock);
     rescoreAll(); $("results").classList.remove("hidden"); save(); await refreshSession(); renderList(); drawModeNote(place);
-    say(j.total ? `${j.total} businesses found in ${place.label}. That's your whole free city search.${j.locked ? ` ${j.locked} more unlock with a plan.` : ""}${j.partial ? " Partial list: the map servers were slow." : ""}` : `Nothing found around ${place.label}, so this search wasn't counted.`);
-    if (!j.total) drawNudge(0, plan, sc); else { showUpgrade(j.locked ? "locked" : "widen"); autoScanTop(3).catch(() => {}); }
+    say(j.total ? `${j.total} businesses found in ${place.label}. That's your free city search.${j.partial ? " Partial list: the map servers were slow." : ""}` : `Nothing found around ${place.label}, so this search wasn't counted.`);
+    if (!j.total) drawNudge(0, plan, sc); else { autoScanTop(3).catch(() => {}); }
   } catch (e) { say(String((e && e.message) || e), true); }
   finally { S.busy = false; $("btnSearch").disabled = false; $("msg").style.minHeight = ""; }
 }
@@ -484,6 +492,10 @@ const emailsOf = (id) => { const l = S.leads[id], en = S.enrich[id]; return [...
 const phoneOf = (id) => { const l = S.leads[id], en = S.enrich[id]; return l.phone || (en && en.phones && en.phones[0] && en.phones[0].phone) || ""; };
 // ---------- free plan: one free search, the city only, shown in full. (Businesses a server-held older search still has locked stay locked until a plan is bought.)
 const isFreeTier = () => !!S.session && !isOwnerRole() && S.session.tier === "free";
+// One finished email is free: a free account can copy it and open Gmail or Outlook for ONE business. Every other email stays behind a plan.
+const giftFor = () => store.get("gift", "");
+const giftOk = (id) => !giftFor() || giftFor() === id;
+const useGift = (id) => { if (!isFreeTier() || giftFor()) return; store.set("gift", id); drawBest(); showUpgrade("gift"); };
 const serverLocked = () => (isFreeTier() && S.slock && S.slock.srv ? S.slock.n || 0 : 0); // businesses the server is holding back
 const lockedN = () => serverLocked();
 const openIds = () => S.ids;
@@ -550,10 +562,24 @@ function drawTally() {
     nUnscanned ? h("div", { class: "fine tdet" }, `${nEmail} with an email so far. ${nUnscanned} ${nUnscanned === 1 ? "business with a website hasn't" : "businesses with websites haven't"} been scanned yet, so their email and phone aren't known yet. Tap "Scan sites" to find out.`) : null,
     h("div", { class: "fine tdet" }, `Facebook pages ${t.anyFb} · Instagram ${t.anyIg} · still to find ${t.find} · no website but social: Facebook only ${t.fbOnly}, Instagram only ${t.igOnly}, both ${t.both}`));
 }
+// "Your 3 best leads to email first": the best-scoring businesses with a published email, for a free account that hasn't sent its free email yet.
+function drawBest() {
+  const box = $("best"); if (!box) return;
+  const show = isFreeTier() && !giftFor() && S.ids.length;
+  if (!show) { box.className = "hidden"; box.replaceChildren(); return; }
+  const top = openIds().filter((id) => S.leads[id] && emailsOf(id).length).sort((a, b) => ((S.scores[b] || {}).total || 0) - ((S.scores[a] || {}).total || 0)).slice(0, 3);
+  if (!top.length) { if (!S.autoscanning) { box.className = "hidden"; box.replaceChildren(); return; } box.className = "best"; box.replaceChildren(h("h2", {}, "Your best leads to email first"), h("p", { class: "fine" }, "Finding the emails for your top businesses…")); return; }
+  box.className = "best";
+  box.replaceChildren(h("h2", {}, `Your ${top.length === 1 ? "best lead" : top.length + " best leads"} to email first`), h("p", { class: "fine" }, "Each has a published email and the email is already written. Your first one is free to send."),
+    ...top.map((id) => { const l = S.leads[id], sc = S.scores[id] || {};
+      return h("div", { class: "bestrow" }, h("span", { class: "badge " + (sc.tier || "") }, sc.total ?? ""),
+        h("span", { class: "bt" }, h("b", {}, l.name), h("small", {}, [l.catLabel, cityOf(l)].filter(Boolean).join(" · ")), h("small", {}, (sc.flags && sc.flags[0]) || sc.trackLabel || "")),
+        h("button", { type: "button", class: "primary", onclick: () => openMail(id) }, "Write email")); }));
+}
 function renderList() {
   drawViews(); if (S.view === "scans") renderScans(); if (S.view === "pipe") renderPipeline();
   const ids = visibleIds(), box = $("list"); box.replaceChildren();
-  const nLocked = lockedN(), nAll = S.ids.length + serverLocked(); $("count").textContent = nLocked ? `${ids.length} shown · ${nLocked} locked of ${nAll}` : `${ids.length} shown of ${S.ids.length}`; drawTally();
+  const nLocked = lockedN(), nAll = S.ids.length + serverLocked(); $("count").textContent = nLocked ? `${ids.length} shown · ${nLocked} locked of ${nAll}` : `${ids.length} shown of ${S.ids.length}`; drawTally(); drawBest();
   if (nLocked) box.append(h("div", { class: "nudge locked" }, h("div", {}, h("b", {}, `Free preview: ${nAll - nLocked} of ${nAll} businesses`), ` (the best-scoring ones). ${nLocked} more are locked.`),
     h("div", { class: "chips" }, h("button", { type: "button", class: "chip primary", onclick: () => showUpgrade("locked") }, `Unlock all ${nAll}`))));
   for (const id of ids) {
@@ -1036,7 +1062,7 @@ function drawMail() {
   const warnNodes = (x) => x.checks.filter((y) => y.level !== "info").map((y) => h("div", { class: "warn " + (y.level === "block" ? "block" : y.level === "ok" ? "ok" : "") }, y.text));
   const warnBox = h("div", { class: "checks", "aria-live": "polite" }, warnNodes(a)), gated = [];
   const gate = (b) => { gated.push(b); return b; };
-  const frees = isFreeTier(); // free accounts see the finished email; copying it and opening Gmail/Outlook need a plan
+  const frees = isFreeTier() && !giftOk(id); // free accounts get one finished email to copy and send; the rest need a plan
   const lockBtn = (label) => h("button", { type: "button", class: "lk", onclick: lockSend }, "\u{1F512} " + label);
   // the subject or the finished text changed: run the legal checks again, and lock the send buttons if something now blocks
   const sentBtn = h("button", { type: "button", class: "lime", onclick: markSent }, "I sent it");
@@ -1063,7 +1089,7 @@ function drawMail() {
   $("sheetBody").replaceChildren(
     h("div", { class: "sh-head" }, h("div", {}), h("div", {}, h("h2", { id: "sheetTitle" }, "Email " + l.name), h("div", { class: "fine" }, "Open Gmail or Outlook, then paste once")), h("button", { class: "x", type: "button", "aria-label": "Close", onclick: closeSheet }, "✕")),
     h("div", { class: "tp mail" },
-      frees ? h("div", { class: "mlock" }, h("p", {}, h("b", {}, "Your email is written and ready."), " It uses your details and the real finding from this business's scan. Pick a plan to copy it and send."), h("button", { type: "button", class: "lk", onclick: lockSend }, "See plans")) : null,
+      frees ? h("div", { class: "mlock" }, h("p", {}, h("b", {}, "Your email is written and ready."), " You've used your free email. Pick a plan to copy this one and send it."), h("button", { type: "button", class: "lk", onclick: lockSend }, "See plans")) : null,
       warnBox,
       step("to", 1, "Send to", h("div", { class: "mrow" }, to, copyBtn("Copy", () => copyPart("to", c.to)))),
       step("subj", 2, "Subject", h("div", { class: "mrow" }, subj, copyBtn("Copy", () => copyPart("subj", c.r.subject)))),
@@ -1097,8 +1123,9 @@ const clipWrite = (r) => {
 // free accounts: copying and opening Gmail/Outlook go to the plan list (the sheet closes, the plans open on the page)
 function lockSend() { closeSheet(); showUpgrade("send"); }
 function openCompose(kind) {
-  if (isFreeTier()) return lockSend();
+  if (isFreeTier() && !giftOk(S.mail && S.mail.id)) return lockSend();
   const c = S.mail; if (!c || !c.a || !c.a.allowed) return;
+  useGift(c.id);
   const subject = String(c.r.subject || "").replace(/[\r\n]+/g, " ").trim().slice(0, 200);
   const url = kind === "gmail" ? gmailUrl(c.to, subject, "") : outlookUrl(c.to, subject, "", { personal: kind === "outlookPersonal" });
   let p; try { p = clipWrite(c.r); } catch { p = Promise.reject(new Error("blocked")); }
@@ -1108,13 +1135,14 @@ function openCompose(kind) {
    .catch(() => { if (S.mail === c) c.sync(""); toast("Couldn't copy automatically. Come back and tap Copy email (with design), then paste."); });
 }
 async function copyPart(key, text) {
-  if (isFreeTier()) return lockSend();
+  if (isFreeTier() && !giftOk(S.mail && S.mail.id)) return lockSend();
   const c = S.mail; if (!c || !c.a || !c.a.allowed) return;
   try { await navigator.clipboard.writeText(String(text || "")); c.sync(key); toast("Copied. Paste it into Gmail."); } catch { toast("Copy blocked by the browser. Select the text and copy it."); }
 }
 async function copyMail() {
-  if (isFreeTier()) return lockSend();
+  if (isFreeTier() && !giftOk(S.mail && S.mail.id)) return lockSend();
   const c = S.mail; if (!c || !c.a || !c.a.allowed) return;
+  useGift(c.id);
   try { await clipWrite(c.r); c.sync("body"); toast("Designed email copied. Paste it into the message body."); } catch { toast("Copy blocked by the browser. Use Open Gmail, then paste."); }
 }
 function markSent() {
